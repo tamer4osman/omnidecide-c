@@ -61,10 +61,10 @@ extern "C" {
  *   - opt-in outcome learning: an experience brain, learned word links
  *     and persistent snapshots (schema v3; v1/v2 snapshots still load).
  *
- * The client pipeline scores a FIXED evidence stamp ("1.0.0", unchanged in
- * 2.0.0 so that 1.x-era decision bytes replay bit-identically; see
- * docs/UPGRADE-2.0.md). New v2.0.0 records (pins, observations, calibration
- * reports) carry kernel_version "2.0.0" from ODK_LIBRARY_VERSION instead. */
+ * The client pipeline scores a FIXED evidence stamp ("1.0.0", unchanged
+ * since 1.x so that 1.x-era decision bytes replay bit-identically; see
+ * docs/UPGRADE-2.0.md). New v2 records (pins, observations, calibration
+ * reports) carry kernel_version from ODK_LIBRARY_VERSION instead. */
 
 /* Semantic version (see README, "Versioning").  ODK_LIBRARY_VERSION must
  * equal "MAJOR.MINOR.PATCH"; `make version-check` enforces it. */

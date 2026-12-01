@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: 2026 Tamer Osman */
 
 /*
- * odk_sidecar.c - the OmniDecide v2.0.0 sidecar runtime (F6).
+ * odk_sidecar.c - the OmniDecide v2.1.0 sidecar runtime (F6).
  *
  * The kernel + spine wrapped as a long-lived process speaking JSONL over
  * stdio, with an optional HTTP mode. Same binary, same determinism
@@ -34,8 +34,8 @@
  *   observation.ingest       {json}
  *
  * HTTP responses carry CORS headers so browser hosts can exercise the
- * same surface (no auth, no tenancy: explicitly out of scope for
- * 2.0.0).
+ * same surface (no auth, no tenancy: explicitly out of scope for the
+ * v2 line).
  */
 
 #ifndef _POSIX_C_SOURCE
@@ -52,6 +52,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 static odk_spine *g_spine;
@@ -623,6 +624,103 @@ static void run_stdio(void)
 /* HTTP mode                                                           */
 /* ------------------------------------------------------------------ */
 
+/* The sidecar is a loopback development surface, not a general web
+ * server.  A bounded body keeps one client from exhausting memory, and
+ * the socket timeouts keep the single-threaded accept loop responsive. */
+#define ODK_SIDECAR_MAX_BODY (8u * 1024u * 1024u)
+
+static int ascii_name_equal(const char *a, const char *b, size_t n)
+{
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+
+        if (ca >= 'A' && ca <= 'Z') {
+            ca = (unsigned char)(ca - 'A' + 'a');
+        }
+        if (cb >= 'A' && cb <= 'Z') {
+            cb = (unsigned char)(cb - 'A' + 'a');
+        }
+        if (ca != cb) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Returns 1 and the parsed length when Content-Length is present, 0 when it
+ * is absent, and -1 when it is malformed.  Header names are matched
+ * case-insensitively. */
+static int http_content_length(const char *head, size_t *out)
+{
+    const char *line = head;
+
+    while (*line != '\0') {
+        const char *eol = strstr(line, "\r\n");
+        size_t len = eol != NULL ? (size_t)(eol - line) : strlen(line);
+        const char *colon = memchr(line, ':', len);
+
+        if (colon != NULL) {
+            size_t name_len = (size_t)(colon - line);
+
+            if (name_len == strlen("Content-Length") &&
+                ascii_name_equal(line, "Content-Length", name_len)) {
+                const char *v = colon + 1;
+                char *end = NULL;
+                unsigned long long n;
+                size_t parsed;
+
+                while ((size_t)(v - line) < len &&
+                       (*v == ' ' || *v == '\t')) {
+                    v++;
+                }
+                if ((size_t)(v - line) == len) {
+                    return -1;
+                }
+                errno = 0;
+                n = strtoull(v, &end, 10);
+                if (errno != 0 || end == v) {
+                    return -1;
+                }
+                while ((size_t)(end - line) < len &&
+                       (*end == ' ' || *end == '\t')) {
+                    end++;
+                }
+                if ((size_t)(end - line) != len) {
+                    return -1;
+                }
+                parsed = (size_t)n;
+                if ((unsigned long long)parsed != n) {
+                    return -1;
+                }
+                *out = parsed;
+                return 1;
+            }
+        }
+        if (eol == NULL) {
+            break;
+        }
+        line = eol + 2;
+    }
+    return 0;
+}
+
+static void http_send_error(int client, const char *status, const char *body)
+{
+    char resp[320];
+
+    snprintf(resp, sizeof(resp),
+             "HTTP/1.1 %s\r\n"
+             "Content-Type: application/json\r\n"
+             "Access-Control-Allow-Origin: *\r\n"
+             "Content-Length: %zu\r\n"
+             "Connection: close\r\n\r\n%s",
+             status, strlen(body), body);
+    send(client, resp, strlen(resp), 0);
+}
+
 static void http_serve(int port)
 {
     int server = socket(AF_INET, SOCK_STREAM, 0);
@@ -665,6 +763,14 @@ static void http_serve(int port)
             }
             break;
         }
+        {
+            struct timeval tv;
+
+            tv.tv_sec = 5;
+            tv.tv_usec = 0;
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        }
         /* read request head */
         {
             size_t head = 0;
@@ -685,17 +791,33 @@ static void http_serve(int port)
         }
         sscanf(header, "%15s %255s", method, path);
         {
-            const char *cl = strstr(header, "Content-Length:");
+            size_t declared = 0;
+            int cl = http_content_length(header, &declared);
 
-            if (cl == NULL) {
-                cl = strstr(header, "content-length:");
+            if (cl < 0) {
+                http_send_error(client, "400 Bad Request",
+                                "{\"error\":\"invalid Content-Length\"}");
+                close(client);
+                continue;
             }
-            if (cl != NULL) {
-                content_length = (size_t)strtoul(cl + 15, NULL, 10);
+            if (declared > ODK_SIDECAR_MAX_BODY) {
+                http_send_error(client, "413 Payload Too Large",
+                                "{\"error\":\"request body too large\"}");
+                close(client);
+                continue;
             }
+            content_length = declared;
         }
         if (content_length + 1 > body_cap) {
-            body = realloc(body, content_length + 1);
+            char *grown = realloc(body, content_length + 1);
+
+            if (grown == NULL) {
+                http_send_error(client, "500 Internal Server Error",
+                                "{\"error\":\"out of memory\"}");
+                close(client);
+                continue;
+            }
+            body = grown;
             body_cap = content_length + 1;
         }
         while (got < content_length) {

@@ -11,9 +11,11 @@ Thanks for helping. This is a small library with one overriding rule:
 ```sh
 make CFLAGS="-O2 -Wall -Wextra -Werror -pedantic" all examples
 make CFLAGS="-O2 -Wall -Wextra -Werror -pedantic" test golden-check spine-golden-check \
-     hostile thread-probe stress docs-check version-check
-make v2-gates   # the full 2.0.0 aggregate: tests, corpora, hostile, stress,
-                # determinism, sanitizers, seam, schema, default build, bench
+     hostile thread-probe stress determinism install-check seam-check schema-check \
+     check-default docs-check version-check
+make v2-gates   # the full v2.x aggregate: tests, corpora, hostile, stress,
+                # determinism, sanitizers, seam, schema, default build,
+                # install, bench
 ```
 
 Please also try `CC=clang`, and, for memory safety, run `make sanitize` and
@@ -22,9 +24,10 @@ is ready when:
 
 1. it compiles without warnings under gcc and clang with the flags above;
 2. `make test`, `make golden-check`, `make spine-golden-check`, `make hostile`,
-   `make thread-probe`, `make stress`, `make docs-check` and
-   `make version-check` all pass (each exits non-zero on failure), or simply
-   `make v2-gates`;
+   `make thread-probe`, `make stress`, `make determinism`, `make install-check`,
+   `make seam-check`, `make schema-check`, `make check-default`,
+   `make docs-check` and `make version-check` all pass (each exits non-zero on
+   failure), or simply `make v2-gates`;
 3. `make golden-check` stays byte-identical, unless the change is *meant* to
    alter an output; in that case follow [docs/GOLDEN.md](docs/GOLDEN.md)
    section 5 and explain every changed output in the CHANGELOG;

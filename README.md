@@ -322,7 +322,7 @@ channel is opt-in; see [CHANGELOG.md](CHANGELOG.md) for the itemized
 corpus changes).
 
 - Builds without warnings under `-Wall -Wextra -Werror -pedantic` with gcc
-  (verified on the 2.0.0 tree with gcc 14); the 1.0.0 release was also
+  (verified on the 2.1.0 tree with gcc 16); the 1.0.0 release was also
   verified with clang 18 and musl-gcc. macOS is covered by the CI workflow
   but has not been run yet. Windows and MSVC are not supported: the library
   uses POSIX `clock_gettime` and `strdup`.

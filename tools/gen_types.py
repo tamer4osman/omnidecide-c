@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Tamer Osman
 """
-gen_types.py - schema-first code generator for OmniDecide v2.0.0 (F5).
+gen_types.py - schema-first code generator for the OmniDecide v2 line (F5).
 
 Reads schema/omnidecide.schema (the single source of truth) and emits:
   odk-spine/odk_spine_types.h   C record types + API prototypes
@@ -21,6 +21,7 @@ import re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA_PATH = os.path.join(ROOT, "schema", "omnidecide.schema")
 OUT_H = os.path.join(ROOT, "odk-spine", "odk_spine_types.h")
+OUT_H_PUBLIC = os.path.join(ROOT, "include", "odk_spine_types.h")
 OUT_C = os.path.join(ROOT, "odk-spine", "odk_spine_types.c")
 
 BANNER = """\
@@ -789,16 +790,7 @@ static int G_UNUSED gbuf_put_embedded(gbuf *b, gbuf_obj_to_json to_json,
 """
 
 
-def main():
-    with open(SCHEMA_PATH, "rb") as f:
-        raw = f.read()
-    fp = "%016x" % fnv1a64(raw)
-    if "--fingerprint" in sys.argv:
-        print(fp)
-        return
-    schema = json.loads(raw.decode("utf-8"))
-    types_by_name = validate(schema)
-
+def render(schema, types_by_name, fp):
     h = gen_header(schema, types_by_name, fp)
 
     L = []
@@ -813,16 +805,54 @@ def main():
         emit_from_dom(t, types_by_name, L2)
         emit_from_json(t, L2)
     L2.append("")
-    c = "\n".join(L2)
+    return h, "\n".join(L2)
 
-    with open(OUT_H, "w") as f:
+
+def main():
+    with open(SCHEMA_PATH, "rb") as f:
+        raw = f.read()
+    fp = "%016x" % fnv1a64(raw)
+    if "--fingerprint" in sys.argv:
+        print(fp)
+        return 0
+    schema = json.loads(raw.decode("utf-8"))
+    types_by_name = validate(schema)
+    h, c = render(schema, types_by_name, fp)
+
+    outputs = ((OUT_H, h), (OUT_H_PUBLIC, h), (OUT_C, c))
+    if "--check" in sys.argv:
+        stale = []
+        for path, text in outputs:
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    actual = f.read()
+            except OSError as exc:
+                print("gen_types: cannot read %s: %s" % (path, exc))
+                stale.append(path)
+                continue
+            if actual != text:
+                stale.append(path)
+        if stale:
+            print("gen_types: generated files are out of date:")
+            for path in stale:
+                print("  %s" % path)
+            print("gen_types: run: python3 tools/gen_types.py")
+            return 1
+        print("gen_types: generated files are up to date")
+        return 0
+
+    with open(OUT_H, "w", newline="\n") as f:
         f.write(h)
-    with open(OUT_C, "w") as f:
+    with open(OUT_H_PUBLIC, "w", newline="\n") as f:
+        f.write(h)
+    with open(OUT_C, "w", newline="\n") as f:
         f.write(c)
     print("gen_types: schema %s, fingerprint %s" % (schema["version"], fp))
     print("gen_types: wrote %s (%d types)" % (OUT_H, len(schema["types"])))
+    print("gen_types: wrote %s" % OUT_H_PUBLIC)
     print("gen_types: wrote %s" % OUT_C)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

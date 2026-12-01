@@ -3,7 +3,7 @@
 
 # Spine golden corpus
 
-The v2.0.0 golden corpus for the new engines (Section 5 of the v2.0.0
+The v2 golden corpus for the new engines (Section 5 of the v2 build
 brief): every feature landed with its corpus additions in the same
 change, and **corpus diffs are reviewed like code** — every diff must be
 explained (in the PR body / changelog entry).

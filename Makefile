@@ -18,12 +18,13 @@
 #   make CC=clang CFLAGS="-O2 -Wall -Wextra -Werror -pedantic"
 #
 # -std=c11 and -ffp-contract=off are ALWAYS applied: disabling floating
-# point contraction is what keeps results bit-identical across compilers,
-# optimization levels and machines.
+# point contraction is what keeps results bit-identical across compilers
+# and optimization levels on the same platform/libm.
 
 CC      ?= cc
 AR      ?= ar
 STRINGS ?= strings
+PYTHON  ?= python3
 CFLAGS  ?= -O2 -Wall -Wextra -pedantic
 PREFIX  ?= /usr/local
 BUILD   ?= build
@@ -197,7 +198,7 @@ sanitize:
 seam-check:
 	sh tools/check_seam.sh
 schema-check:
-	sh tools/check_schema_dup.sh
+	PYTHON="$(PYTHON)" sh tools/check_schema_dup.sh
 
 # Determinism gate (I1): >= 3 runs, hash-equal outputs.
 determinism: $(BUILD)/golden_spine $(BUILD)/synthetic_example $(BUILD)/smoke_test

@@ -13,7 +13,7 @@ platform and compiler you used. Reports are handled on a best-effort basis.
 
 ## Supported versions
 
-Only the latest release (currently 2.0.0) receives fixes.
+Only the latest release (currently 2.1.0) receives fixes.
 
 ## What the library does and does not touch
 
@@ -35,8 +35,8 @@ Only the latest release (currently 2.0.0) receives fixes.
 ## Hardening that has been done
 
 Warning-free builds with `-Wall -Wextra -Werror
--pedantic`; a 2,013-case v1 golden corpus and a 35-case v2 spine corpus, both
-byte-checked; a 5,443-check hostile-input runner that also covers corrupt
+-pedantic`; a 2,042-case v1 golden corpus and a 35-case v2 spine corpus, both
+byte-checked; a 5,452-check hostile-input runner that also covers corrupt
 model files; a 6,135-check stress suite whose seeded fuzz marathon drives the
 text, JSON, snapshot and client entry points at scale; AddressSanitizer,
 UndefinedBehaviorSanitizer, LeakSanitizer and ThreadSanitizer runs (valgrind

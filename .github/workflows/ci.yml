@@ -23,8 +23,11 @@ jobs:
         run: make CC=${{ matrix.cc }} CFLAGS="-O2 -Wall -Wextra -Werror -pedantic" all examples
       - name: Smoke test
         run: make CC=${{ matrix.cc }} CFLAGS="-O2 -Wall -Wextra -Werror -pedantic" test
-      - name: Golden corpus and hostile-input checks
-        run: make CC=${{ matrix.cc }} CFLAGS="-O2 -Wall -Wextra -Werror -pedantic" golden-check hostile thread-probe
+      - name: Corpus, determinism and static gates
+        run: |
+          make CC=${{ matrix.cc }} CFLAGS="-O2 -Wall -Wextra -Werror -pedantic" \
+               golden-check spine-golden-check hostile thread-probe determinism \
+               seam-check schema-check check-default
       - name: Staged install check
         run: make CC=${{ matrix.cc }} CFLAGS="-O2 -Wall -Wextra -Werror -pedantic" install-check
       - name: Documentation links and version consistency
@@ -38,7 +41,7 @@ jobs:
       - name: AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer
         run: |
           make CC=gcc CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all" \
-               test golden-check hostile
+               test golden-check spine-golden-check hostile stress
       - name: ThreadSanitizer
         run: |
           make clean
@@ -60,3 +63,22 @@ jobs:
           cmake -S . -B out -DCMAKE_BUILD_TYPE=Release
           cmake --build out
           ctest --test-dir out --output-on-failure
+
+  e2e:
+    name: Playwright browser and sidecar e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Build sidecar
+        run: make CC=gcc CFLAGS="-O2 -Wall -Wextra -Werror -pedantic" build/odk_sidecar
+      - name: Install Playwright and run browser tests
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm test

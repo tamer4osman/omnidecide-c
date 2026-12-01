@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: 2026 Tamer Osman */
 
 /*
- * odk_spine.h - Public C API of the OmniDecide v2.0.0 integration spine.
+ * odk_spine.h - Public C API of the OmniDecide v2 integration spine.
  *
  * Owner and author: Tamer Osman
  *   GitHub:   https://github.com/tamer4osman

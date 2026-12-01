@@ -12,13 +12,21 @@ cd "$(dirname "$0")/.." || exit 2
 RUNS=${RUNS:-3}
 fail=0
 
+hash_stdin() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum
+    else
+        shasum -a 256
+    fi
+}
+
 check() { # check <label> <command...>
     label=$1
     shift
     hash_prev=""
     i=1
     while [ "$i" -le "$RUNS" ]; do
-        hash_now=$("$@" 2>/dev/null | sha256sum | cut -d' ' -f1)
+        hash_now=$("$@" 2>/dev/null | hash_stdin | cut -d' ' -f1)
         if [ -z "$hash_now" ]; then
             echo "determinism: $label run $i produced no output"
             fail=1

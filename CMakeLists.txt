@@ -22,7 +22,7 @@ else()
 endif()
 
 option(OMNIDECIDE_BUILD_EXAMPLES "Build the example programs" ${ODK_IS_TOP_LEVEL})
-option(OMNIDECIDE_BUILD_TESTS "Build and register the smoke test" ${ODK_IS_TOP_LEVEL})
+option(OMNIDECIDE_BUILD_TESTS "Build and register the tests" ${ODK_IS_TOP_LEVEL})
 
 file(GLOB ODK_CORE_SOURCES  CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/odk-core/*.c)
 file(GLOB ODK_BRAIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/odk-brain/*.c)
@@ -39,7 +39,7 @@ target_include_directories(omnidecide
             ${CMAKE_CURRENT_SOURCE_DIR}/odk-spine)
 
 # Disabling floating-point contraction keeps results bit-identical across
-# compilers, optimization levels and machines.
+# compilers and optimization levels on the same platform/libm.
 if(NOT MSVC)
     target_compile_options(omnidecide PRIVATE -ffp-contract=off)
 endif()
@@ -61,6 +61,11 @@ if(OMNIDECIDE_BUILD_TESTS)
     add_executable(smoke_test tests/smoke_test.c)
     target_link_libraries(smoke_test PRIVATE omnidecide)
     add_test(NAME smoke_test COMMAND smoke_test
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+    add_executable(spine_test tests/spine_test.c)
+    target_link_libraries(spine_test PRIVATE omnidecide)
+    add_test(NAME spine_test COMMAND spine_test
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif()
 

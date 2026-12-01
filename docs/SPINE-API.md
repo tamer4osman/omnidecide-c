@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- SPDX-FileCopyrightText: 2026 Tamer Osman -->
 
-# Spine API reference (v2.0.0)
+# Spine API reference (v2.1.0)
 
 The kernel API (`choice`, `score`, `noul`, `rank`, `compare`, `extract`)
-is documented in [API.md](API.md) and is unchanged in 2.0.0. This
+is documented in [API.md](API.md) and is unchanged since 1.0.0. This
 document covers the integration spine (`include/odk_spine.h`), the
 records are the generated ones from `odk-spine/odk_spine_types.h`
 (single source of truth: `schema/omnidecide.schema`).
@@ -148,7 +148,7 @@ for identical requests given the same registered state; the id is echoed
 verbatim. Ops: `ping`, `register`, `registrations`, `evaluate`,
 `classify`, `decompose`, `pin`, `replay`, `calibrate`,
 `worldstate.validate`, `observation.ingest`. HTTP responses carry CORS
-headers (no auth, no tenancy: out of scope for 2.0.0).
+headers (no auth, no tenancy: out of scope for the v2 line).
 
 ## WASM target
 
@@ -160,7 +160,7 @@ surfaces are host-side only.
 
 ## Benchmarks
 
-`make bench` runs the 2.0.0 baseline: Tier A decision latency budget
+`make bench` runs the baseline established at 2.0.0: Tier A decision latency budget
 ≤ 1 ms @ 2 KB context (measured 0.28 ms on the CI host), classification
 throughput baseline ≈ 22,000 classifications/s @ 2 KB, pin+replay
 round-trip ≈ 0.7 ms. Any regression > 10 % requires written

@@ -3,7 +3,7 @@
 
 # Extension guide — the F7 customization seam
 
-OmniDecide v2.0.0 ships the **generic core only**. The kernel and the
+OmniDecide v2 ships the **generic core only**. The kernel and the
 spine contain no application-specific content of any kind: no domain
 vocabularies, no concrete scheme sets, no source adapters, no named
 integrations. Every customization is supplied by the consuming

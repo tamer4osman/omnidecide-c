@@ -7,7 +7,9 @@
 // the F7 --data path — no code changes anywhere.
 
 const { test, expect } = require('@playwright/test');
+const net = require('net');
 
+const SIDECAR_PORT = 18320;
 const REQUEST = {
   primitive: 'choice',
   instruction: 'How should we fix the outage?',
@@ -23,11 +25,58 @@ async function rpc(request, op, params) {
   return res.json();
 }
 
+// Send a raw request head (plus optional body) and collect the response.
+// Used for protocol-level cases where a normal client would reset while
+// the server is deliberately rejecting an oversized body before reading it.
+function rawHttp(head, body = '') {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(
+      { host: '127.0.0.1', port: SIDECAR_PORT }, () => {
+        socket.write(head);
+        if (body) {
+          socket.write(body);
+        }
+      });
+    let response = '';
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk) => { response += chunk; });
+    socket.on('end', () => resolve(response));
+    socket.on('error', reject);
+    socket.setTimeout(5000, () => {
+      socket.destroy(new Error('raw HTTP request timed out'));
+    });
+  });
+}
+
 test.describe('sidecar HTTP API', () => {
   test('health endpoint answers', async ({ request }) => {
     const res = await request.get('/health');
     expect(res.ok()).toBeTruthy();
     expect(await res.json()).toEqual({ status: 'running' });
+  });
+
+  test('oversized Content-Length is rejected with 413', async () => {
+    const response = await rawHttp(
+      'POST /rpc HTTP/1.1\r\n' +
+      'Host: 127.0.0.1\r\n' +
+      'Content-Type: application/json\r\n' +
+      'Content-Length: 8388609\r\n' +
+      'Connection: close\r\n\r\n');
+    expect(response.split('\r\n')[0]).toBe(
+      'HTTP/1.1 413 Payload Too Large');
+  });
+
+  test('content-length header is case-insensitive', async () => {
+    const body = JSON.stringify({ id: 'lc', op: 'ping', params: {} });
+    const response = await rawHttp(
+      'POST /rpc HTTP/1.1\r\n' +
+      'Host: 127.0.0.1\r\n' +
+      'content-type: application/json\r\n' +
+      `content-length: ${Buffer.byteLength(body)}\r\n` +
+      'Connection: close\r\n\r\n',
+      body);
+    expect(response.split('\r\n')[0]).toBe('HTTP/1.1 200 OK');
+    expect(response).toContain('"pong":true');
   });
 
   test('ping reports the v2.1.0 build identity', async ({ request }) => {

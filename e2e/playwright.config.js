@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Tamer Osman
 //
-// Playwright E2E configuration for the OmniDecide v2.0.0 sidecar.
+// Playwright E2E configuration for the OmniDecide v2.1.0 sidecar.
 // Two servers are started before the tests:
 //   - the sidecar in HTTP mode with the synthetic example fixtures
 //     registered through the F7 --data path (zero code changes)

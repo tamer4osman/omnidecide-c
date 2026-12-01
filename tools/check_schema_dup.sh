@@ -9,8 +9,11 @@
 set -e
 cd "$(dirname "$0")/.." || exit 2
 
+PYTHON=${PYTHON:-python3}
 TYPES_H=odk-spine/odk_spine_types.h
+PUBLIC_TYPES_H=include/odk_spine_types.h
 [ -f "$TYPES_H" ] || { echo "schema-check: $TYPES_H missing (run: python3 tools/gen_types.py)"; exit 2; }
+[ -f "$PUBLIC_TYPES_H" ] || { echo "schema-check: $PUBLIC_TYPES_H missing (run: python3 tools/gen_types.py)"; exit 2; }
 
 fail=0
 
@@ -40,12 +43,17 @@ if [ "$total" != "$unique" ]; then
 fi
 
 # 3. the fingerprint macro in the build matches the schema file bytes
-fp_file=$(python3 tools/gen_types.py --fingerprint 2>/dev/null || true)
+fp_file=$("$PYTHON" tools/gen_types.py --fingerprint 2>/dev/null || true)
 if [ -z "$fp_file" ]; then
     echo "schema-check: could not compute schema fingerprint"
     fail=1
 elif ! grep -q "\"$fp_file\"" "$TYPES_H"; then
     echo "schema-check: generated header fingerprint does not match schema (regenerate!)"
+    fail=1
+fi
+
+# 4. both public header copies and the generated .c are current
+if ! "$PYTHON" tools/gen_types.py --check; then
     fail=1
 fi
 

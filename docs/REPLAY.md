@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- SPDX-FileCopyrightText: 2026 Tamer Osman -->
 
-# Replay semantics (v2.0.0)
+# Replay semantics (v2.x)
 
 Total replay (invariant I3): **every decision produced by v2.x must be
 re-derivable from its pin plus the pinned inputs.** Replay results are
