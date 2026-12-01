@@ -42,10 +42,12 @@ SPINE_OBJS := $(SPINE_SRCS:odk-spine/%.c=$(BUILD)/spine/%.o)
 OBJS       := $(CORE_OBJS) $(BRAIN_OBJS) $(SPINE_OBJS)
 
 LIB        := $(BUILD)/libomnidecide.a
+PUBLIC_HEADERS := include/omnidecide.h include/odk_spine.h \
+                  include/odk_spine_base.h include/odk_spine_types.h
 EXAMPLES   := odk_demo quickstart languages learning long_context explain model
 EXAMPLE_BINS := $(EXAMPLES:%=$(BUILD)/%)
 
-.PHONY: all examples test install uninstall clean
+.PHONY: all examples test install install-check uninstall clean
 
 all: $(LIB)
 
@@ -94,13 +96,26 @@ test: $(BUILD)/smoke_test $(BUILD)/spine_test
 install: $(LIB)
 	install -d $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include
 	install -m 644 $(LIB) $(DESTDIR)$(PREFIX)/lib/libomnidecide.a
-	install -m 644 include/omnidecide.h $(DESTDIR)$(PREFIX)/include/omnidecide.h
-	install -m 644 include/odk_spine.h $(DESTDIR)$(PREFIX)/include/odk_spine.h
+	install -m 644 $(PUBLIC_HEADERS) $(DESTDIR)$(PREFIX)/include/
+
+# Compile a consumer against a staged install.  This catches headers that
+# are installed but still include a dependency that is not (the 2.0.0
+# Makefile installed odk_spine.h without odk_spine_types.h/base.h).
+install-check: $(LIB)
+	@tmp=$$(mktemp -d) || exit 1; \
+	trap 'rm -rf "$$tmp"' EXIT HUP INT TERM; \
+	$(MAKE) --no-print-directory install DESTDIR="$$tmp" PREFIX=/usr >/dev/null || exit 1; \
+	$(CC) $(ODK_CFLAGS) $(CFLAGS) -I"$$tmp/usr/include" \
+		tests/install_consumer.c "$$tmp/usr/lib/libomnidecide.a" -lm \
+		-o "$$tmp/install_consumer" || exit 1; \
+	"$$tmp/install_consumer" || exit 1; \
+	echo "install-check: OK (staged install compiles and links)"
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/lib/libomnidecide.a \
-	$(DESTDIR)$(PREFIX)/include/omnidecide.h \
-	$(DESTDIR)$(PREFIX)/include/odk_spine.h
+	rm -f $(DESTDIR)$(PREFIX)/lib/libomnidecide.a
+	@for h in $(PUBLIC_HEADERS); do \
+		rm -f "$(DESTDIR)$(PREFIX)/include/$${h##*/}"; \
+	done
 
 clean:
 	rm -rf $(BUILD)
@@ -193,8 +208,8 @@ determinism: $(BUILD)/golden_spine $(BUILD)/synthetic_example $(BUILD)/smoke_tes
 e2e: $(BUILD)/odk_sidecar
 	cd e2e && npx playwright test
 
-# The v2.0.0 acceptance aggregate.
-v2-gates: test golden-check spine-golden-check hostile stress determinism sanitize seam-check schema-check check-default bench
+# The v2.x acceptance aggregate.
+v2-gates: test golden-check spine-golden-check hostile stress determinism sanitize seam-check schema-check check-default install-check bench
 	@echo "v2-gates: ALL GREEN"
 
 # Relative markdown links must resolve (POSIX shell; no other tools needed).

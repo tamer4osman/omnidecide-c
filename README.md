@@ -194,7 +194,7 @@ baseline require written justification (see
 ```sh
 make                  # build/libomnidecide.a
 make test             # build and run the kernel and spine tests
-sudo make install     # /usr/local/lib/libomnidecide.a and both public headers
+sudo make install     # /usr/local/lib/libomnidecide.a and all four public headers
 cc -std=c11 myapp.c -lomnidecide -lm -o myapp
 ```
 
