@@ -301,7 +301,9 @@ typedef struct {
     int cap_snippet_chars;
     int cap_total_chars;
     int top_k;      /* extract                                        */
-    int image;      /* 0 none, 1 gradient24, 2 half24, 3 solid64      */
+    int image;      /* 0 none, 1 gradient24, 2 half24, 3 solid64,
+                       4 doclines, 5 twocol                           */
+    int cfg_image_layout; /* -1 = default (off), 1 = layout on         */
     const char *cli_queries_json; /* K_CLI only                       */
 } gcase;
 
@@ -318,6 +320,7 @@ static gcase *case_new(void)
     c.cfg_chunk_source_max = -1;
     c.cfg_max_chunks = -1;
     c.cfg_snippet_max = -1;
+    c.cfg_image_layout = -1;
     c.cfg_max_ranked = -1;
     c.cfg_max_snippet_chars = -1;
     c.cfg_max_total_chars = -1;
@@ -357,6 +360,23 @@ static char *dup_text(const char *s)
 static unsigned char IMG_GRADIENT[24 * 24 * 3];
 static unsigned char IMG_HALF[24 * 24 * 3];
 static unsigned char IMG_SOLID[64 * 64 * 3];
+static unsigned char IMG_DOCLINES[400 * 300 * 3];
+static unsigned char IMG_TWOCOL[400 * 300 * 3];
+
+static void images_bar(unsigned char *img, int w, int h, int y0, int y1,
+                       int x0, int x1, int v)
+{
+    int x;
+    int y;
+    for (y = y0; y < y1 && y < h; y++) {
+        for (x = x0; x < x1 && x < w; x++) {
+            size_t o = ((size_t)y * (size_t)w + (size_t)x) * 3;
+            img[o] = (unsigned char)v;
+            img[o + 1] = (unsigned char)v;
+            img[o + 2] = (unsigned char)v;
+        }
+    }
+}
 
 static void images_init(void)
 {
@@ -378,6 +398,32 @@ static void images_init(void)
         IMG_SOLID[x * 3 + 1] = 0xC0;
         IMG_SOLID[x * 3 + 2] = 0x30;
     }
+    /* document-like: white page, ten dark text-line bars with a
+     * ragged right edge; layout detector must see 10 lines, 1 column */
+    {
+        size_t n = (size_t)400 * (size_t)300 * 3;
+        for (x = 0; x < (int)n; x++) {
+            IMG_DOCLINES[x] = 255;
+        }
+        for (y = 0; y < 10; y++) {
+            images_bar(IMG_DOCLINES, 400, 300, 20 + y * 28, 30 + y * 28, 30,
+                       370 - (y % 3) * 20, 20);
+        }
+    }
+    /* two-column page: the same bars split into a left and a right
+     * column group separated by a 60px gutter */
+    {
+        size_t n = (size_t)400 * (size_t)300 * 3;
+        for (x = 0; x < (int)n; x++) {
+            IMG_TWOCOL[x] = 255;
+        }
+        for (y = 0; y < 10; y++) {
+            images_bar(IMG_TWOCOL, 400, 300, 20 + y * 28, 30 + y * 28, 20,
+                       170, 20);
+            images_bar(IMG_TWOCOL, 400, 300, 20 + y * 28, 30 + y * 28, 230,
+                       380, 20);
+        }
+    }
 }
 
 static const odk_image *case_image(const gcase *c)
@@ -394,10 +440,18 @@ static const odk_image *case_image(const gcase *c)
         im.width = 24;
         im.height = 24;
         im.rgb = IMG_HALF;
-    } else {
+    } else if (c->image == 3) {
         im.width = 64;
         im.height = 64;
         im.rgb = IMG_SOLID;
+    } else if (c->image == 4) {
+        im.width = 400;
+        im.height = 300;
+        im.rgb = IMG_DOCLINES;
+    } else {
+        im.width = 400;
+        im.height = 300;
+        im.rgb = IMG_TWOCOL;
     }
     return &im;
 }
@@ -689,6 +743,96 @@ static void enumerate(void)
                                           "The board approved the annual "
                                           "plan.");
             }
+        }
+    }
+
+    /* 5b. image layout channel (2.1.0): the two layout images x
+     * 6 prims x 2 modes with the channel ON, so the token-augmented
+     * anchor/query and the layout meta fields are frozen */
+    for (mode = 0; mode <= 1; mode++) {
+        for (prim = 0; prim < 6; prim++) {
+            int img;
+            for (img = 4; img <= 5; img++) {
+                gcase *c = case_new();
+                snprintf(c->id, sizeof(c->id), "kern-%06zu", ++kid);
+                c->kind = K_KERN;
+                c->prim = prim;
+                c->mode = mode;
+                c->profile = ODK_PROFILE_PLAIN;
+                c->lang = ODK_LANG_EN;
+                c->image = img;
+                c->cfg_image_layout = 1;
+                c->instruction = "Which plan did the board approve?";
+                c->options[0] = "annual plan";
+                c->options[1] = "monthly plan";
+                c->option_count = 2;
+                c->statement = "The annual plan saves twenty percent.";
+                if (prim == P_SCORE) {
+                    c->rubric[0] = "low";
+                    c->rubric[1] = "high";
+                    c->rubric_count = 2;
+                }
+                c->context = profile_text(ODK_PROFILE_PLAIN,
+                                          "The board approved the annual "
+                                          "plan.");
+            }
+        }
+    }
+    /* 5c. layout continuity and guards, each a combo the blocks above
+     * do not already cover: gradient/solid with the channel ON, a
+     * layout image with the channel OFF (meta zeros), and an ON call
+     * without an image (meta active 0) */
+    {
+        int combos[4][3] = {
+            {1, P_CHOICE, 1}, /* gradient24, layout ON   */
+            {3, P_EXTRACT, 1},/* solid64, layout ON      */
+            {4, P_EXTRACT, 0},/* doclines, layout OFF    */
+            {5, P_CHOICE, 0}  /* twocol, layout OFF      */
+        };
+        int i;
+        for (i = 0; i < 4; i++) {
+            gcase *c = case_new();
+            snprintf(c->id, sizeof(c->id), "kern-%06zu", ++kid);
+            c->kind = K_KERN;
+            c->prim = combos[i][1];
+            c->mode = 0;
+            c->profile = ODK_PROFILE_PLAIN;
+            c->lang = ODK_LANG_EN;
+            c->image = combos[i][0];
+            c->cfg_image_layout = combos[i][2] ? 1 : -1;
+            c->instruction = "Which plan did the board approve?";
+            c->options[0] = "annual plan";
+            c->options[1] = "monthly plan";
+            c->option_count = 2;
+            c->statement = "The annual plan saves twenty percent.";
+            if (combos[i][1] == P_SCORE) {
+                c->rubric[0] = "low";
+                c->rubric[1] = "high";
+                c->rubric_count = 2;
+            }
+            c->context = profile_text(ODK_PROFILE_PLAIN,
+                                      "The board approved the annual "
+                                      "plan.");
+        }
+        /* ON without an image: the channel runs but reports zeros */
+        {
+            gcase *c = case_new();
+            snprintf(c->id, sizeof(c->id), "kern-%06zu", ++kid);
+            c->kind = K_KERN;
+            c->prim = P_CHOICE;
+            c->mode = 0;
+            c->profile = ODK_PROFILE_PLAIN;
+            c->lang = ODK_LANG_EN;
+            c->image = 0;
+            c->cfg_image_layout = 1;
+            c->instruction = "Which plan did the board approve?";
+            c->options[0] = "annual plan";
+            c->options[1] = "monthly plan";
+            c->option_count = 2;
+            c->statement = "The annual plan saves twenty percent.";
+            c->context = profile_text(ODK_PROFILE_PLAIN,
+                                      "The board approved the annual "
+                                      "plan.");
         }
     }
 
@@ -1079,6 +1223,9 @@ static odk_kernel *build_kernel(const gcase *c)
     if (c->cfg_max_work >= 0) {
         cfg.max_work = (size_t)c->cfg_max_work;
     }
+    if (c->cfg_image_layout >= 0) {
+        cfg.image_layout = c->cfg_image_layout;
+    }
     return odk_kernel_create_ex(&cfg);
 }
 
@@ -1325,7 +1472,15 @@ static void serialize_input_line(sb *b, const gcase *c)
               c->image == 0 ? "none"
                             : c->image == 1 ? "gradient24"
                                             : c->image == 2 ? "half24"
-                                                            : "solid64");
+                                                            : c->image == 3
+                                                                  ? "solid64"
+                                                                  : c->image
+                                                                        == 4
+                                                                        ? "doclines"
+                                                                        : "twocol");
+    if (c->cfg_image_layout >= 0) {
+        sb_printf(b, ",\"image_layout\":%d", c->cfg_image_layout);
+    }
     if (c->kind == K_CLI) {
         sb_puts(b, ",\"queries_json\":");
         json_escape_raw(b, c->cli_queries_json ? c->cli_queries_json : "{}");
@@ -1338,17 +1493,25 @@ static void serialize_meta(sb *b, const odk_result_meta *m)
     /* docs/GOLDEN.md section 3: EVERY odk_result_meta field is frozen,
      * including the truncation report (context_truncated /
      * context_units_dropped) - the independent review caught their
-     * omission as a spec violation. */
+     * omission as a spec violation.  2.1.0 appended the image layout
+     * fields at the end of the struct; they are frozen here the same
+     * way (zero for every case that runs with the channel off). */
     sb_printf(b,
               "{\"total_options\":%zu,\"truncated\":%d,\"emitted\":%zu,"
               "\"dropped\":%zu,\"chunks_kept\":%zu,\"chunks_dropped\":%zu,"
               "\"work_used\":%zu,\"work_budget\":%zu,\"work_exceeded\":%d,"
               "\"context_truncated\":%d,\"context_units_dropped\":%zu,"
+              "\"image_layout_active\":%d,\"image_lines\":%d,"
+              "\"image_columns\":%d,\"image_regular\":%d,"
+              "\"image_line_height\":%d,\"image_line_gap\":%d,"
+              "\"image_ink_permille\":%d,"
               "\"language\":",
               m->total_options, m->truncated, m->emitted, m->dropped,
               m->chunks_kept, m->chunks_dropped, m->work_used, m->work_budget,
               m->work_exceeded, m->context_truncated,
-              m->context_units_dropped);
+              m->context_units_dropped, m->image_layout_active, m->image_lines,
+              m->image_columns, m->image_regular, m->image_line_height,
+              m->image_line_gap, m->image_ink_permille);
     lang_code_json(b, (int)m->language);
     sb_puts(b, ",\"detected\":");
     lang_code_json(b, (int)m->detected);
@@ -1700,8 +1863,15 @@ static int parse_input_line(const char *line, gcase *out, char **err_msg)
                          ? 1
                          : strcmp(im, "half24") == 0
                                ? 2
-                               : strcmp(im, "solid64") == 0 ? 3 : 0;
+                               : strcmp(im, "solid64") == 0
+                                     ? 3
+                                     : strcmp(im, "doclines") == 0
+                                           ? 4
+                                           : strcmp(im, "twocol") == 0
+                                                 ? 5
+                                                 : 0;
     }
+    out->cfg_image_layout = (int)json_get_long(root, "image_layout", -1);
     if (out->kind == K_CLI) {
         out->cli_queries_json = dup_json_string(
             odk_json_object_get(root, "queries_json"));

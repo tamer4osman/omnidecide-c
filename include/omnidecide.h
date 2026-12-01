@@ -69,9 +69,9 @@ extern "C" {
 /* Semantic version (see README, "Versioning").  ODK_LIBRARY_VERSION must
  * equal "MAJOR.MINOR.PATCH"; `make version-check` enforces it. */
 #define ODK_VERSION_MAJOR 2
-#define ODK_VERSION_MINOR 0
+#define ODK_VERSION_MINOR 1
 #define ODK_VERSION_PATCH 0
-#define ODK_LIBRARY_VERSION "2.0.0"
+#define ODK_LIBRARY_VERSION "2.1.0"
 
 /* Unicode version of the committed UCD tables (see THIRD_PARTY_NOTICES.md). */
 #define ODK_UNICODE_VERSION "15.1.0"
@@ -223,6 +223,38 @@ typedef struct {
 odk_status odk_describe_image(const odk_image *image, char *buf, size_t cap,
                               odk_error *err);
 
+/* Deterministic layout analysis of a document-style image (all integer
+ * arithmetic, no floating point).  The source pixels are area-averaged
+ * onto a working grid of at most 200x200 cells and binarized with an
+ * integer Otsu threshold; ink polarity is auto-corrected, so both
+ * dark-on-light and light-on-dark documents work.
+ *
+ *   lines        maximal runs of ink rows (text-line bands)
+ *   columns      ink-column runs of the text region after gutter
+ *                merging (1 = one text block, 0 = no ink)
+ *   regular      1 when there are >= 3 lines and every inter-line gap
+ *                is within 20% of the median gap, else 0
+ *   line_height  median band height in grid rows (0 without lines)
+ *   line_gap     median gap between bands (0 with fewer than 2 lines)
+ *   ink_permille ink-pixel fraction after polarity correction, 0..1000
+ *
+ * Degenerate input (NULL, zero dimensions, NULL pixels, area above the
+ * 262144-pixel bound) yields zeroed fields and ODK_OK; the call fails
+ * only when out is NULL.  The kernel uses the same numbers for the
+ * opt-in image_layout channel, so this function and the kernel's
+ * layout metadata agree by construction. */
+typedef struct {
+    int lines;        /* text-line bands, 0 when no ink            */
+    int columns;      /* column groups, 0 when no ink              */
+    int regular;      /* line-spacing regularity flag, 0/1         */
+    int line_height;  /* median band height in grid rows           */
+    int line_gap;     /* median inter-line gap in grid rows        */
+    int ink_permille; /* ink coverage, 0..1000                     */
+} odk_image_layout;
+
+odk_status odk_describe_image_layout(const odk_image *image,
+                                     odk_image_layout *out, odk_error *err);
+
 /* ------------------------------------------------------------------ */
 /* Decision kernel                                                     */
 /* ------------------------------------------------------------------ */
@@ -360,6 +392,18 @@ typedef struct {
                                        MATCHING channel (see
                                        docs/LANGUAGES.md; brain memory keys
                                        keep canonical forms)       */
+    int image_layout;               /* 0 = off (default: every call,
+                                       including image-passing calls,
+                                       is byte-identical to 2.0.0);
+                                       1 = the deterministic layout
+                                       token of the image (see
+                                       odk_image_layout) joins the
+                                       evidence anchor of the score
+                                       primitives and the extract
+                                       query, and the layout fields
+                                       of odk_result_meta are filled
+                                       (see docs/API.md, the image
+                                       channel)                  */
 } odk_kernel_config;
 
 /* Default construction: ASCII_COMPAT, EN pack, legacy limits. */
@@ -517,6 +561,20 @@ typedef struct {
      * the base (no-meta) evaluators behave exactly as before. */
     int context_truncated;
     size_t context_units_dropped;
+    /* Image layout reporting (kernel config image_layout = 1).
+     * image_layout_active = 1 when the layout channel ran for this
+     * call (it is enabled and an image argument was present); the
+     * five layout fields then mirror odk_image_layout for the same
+     * pixels (zeroed when the image is degenerate).  All zero when
+     * the channel is off.  Pure accounting: filling these fields
+     * never changes a decision. */
+    int image_layout_active;
+    int image_lines;
+    int image_columns;
+    int image_regular;
+    int image_line_height;
+    int image_line_gap;
+    int image_ink_permille;
 } odk_result_meta;
 
 /* _opts evaluator variants: identical decisions to the base

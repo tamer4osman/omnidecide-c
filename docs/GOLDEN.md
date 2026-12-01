@@ -3,7 +3,7 @@
 
 # Golden regression corpus
 
-`golden/` freezes the library's exact outputs on 2,013 inputs so that any
+`golden/` freezes the library's exact outputs on 2,042 inputs so that any
 change to a decision, confidence, distribution, metadata field or error
 message shows up as a byte difference. It is the strongest guard against an
 accidental behavior change in a deterministic library.
@@ -41,7 +41,8 @@ checked with `make spine-golden-check`), documented in
 Each input records the primitive, the strings, the exact context bytes
 (`context_b64`, so invalid UTF-8 survives), the text mode, profile, language,
 over-limit strategy, any non-default limits, per-call options, output caps,
-`top_k` and an optional synthetic image (`gradient24`, `half24`, `solid64`).
+`top_k` and an optional synthetic image (`gradient24`, `half24`, `solid64`,
+`doclines`, `twocol`).
 Each expected record holds the `odk_status`, the exact five-key result JSON,
 and for the kernel cases **every** `odk_result_meta` field (doubles printed
 with `%.17g`). Error messages are deterministic functions of the input and
@@ -52,7 +53,7 @@ are frozen too.
 | Kind | Cases | What it exercises |
 |---|---|---|
 | `base` | 1,728 | every language (12 including `und` and `auto`) × text mode × primitive × input profile, with a native-language sentence in the context |
-| `kern` | 269 | a length ladder up to 90 KB with the decisive sentence at the end; over-limit strategies; forced truncation and work-budget limits; invalid UTF-8 and a binary blob; images; per-call language and morphology options; output caps; edge cases (one option for rank, three for compare, zero options, empty contexts, 60 options, duplicates, `top_k` clamping, odd rubric sizes) |
+| `kern` | 298 | a length ladder up to 90 KB with the decisive sentence at the end; over-limit strategies; forced truncation and work-budget limits; invalid UTF-8 and a binary blob; images; the opt-in image layout channel (including off-by-default guards); per-call language and morphology options; output caps; edge cases (one option for rank, three for compare, zero options, empty contexts, 60 options, duplicates, `top_k` clamping, odd rubric sizes) |
 | `cli` | 16 | the client pipeline: simple, 64-level JSON nesting, markdown minification, multi-query batches, invalid and empty queries, Unicode and hostile text |
 
 ## 5. Changing the corpus
@@ -71,6 +72,12 @@ changed:
 1,999 of the 2,013 cases are byte-identical to the pre-release corpus, and no
 decision changed anywhere. For every case the pre-release sources reproduce the
 stored output except for those documented differences.
+
+At 2.1.0 the corpus grew to 2,042 cases: 29 opt-in image-layout cases and the
+seven appended `odk_result_meta` fields. No decision changed. The generator
+inserted the new cases after the kernel block, so 97 existing case IDs were
+renumbered; the input file diff shows that churn, but every pre-2.1.0 input
+content is unchanged.
 
 Treat the files as read-only. If a change is *meant* to alter an output,
 regenerate with `build/golden_tool gen golden`, review the diff line by line,

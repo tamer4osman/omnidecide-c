@@ -292,7 +292,51 @@ onto a 24×24 grid and described as short text (`image <brightness> <colour>
 <aspect> <W>x<H>`), which is added to the evidence. `odk_describe_image` exposes
 the description directly; a NULL or invalid image degrades to the bare marker
 `"image"` and never fails. The image feeds `choice`, `score`, `noul`, `rank` and `compare`;
-`extract` ignores it (text-only). Decode PNG/JPEG yourself first.
+`extract` ignores it unless the layout channel below is on. Decode PNG/JPEG
+yourself first.
+
+### The layout channel (2.1.0, opt-in)
+
+```c
+typedef struct {
+    int lines;        /* text-line bands, 0 when no ink            */
+    int columns;      /* column groups, 0 when no ink              */
+    int regular;      /* line-spacing regularity flag, 0/1         */
+    int line_height;  /* median band height in grid rows           */
+    int line_gap;     /* median inter-line gap in grid rows        */
+    int ink_permille; /* ink coverage, 0..1000                     */
+} odk_image_layout;
+
+odk_status odk_describe_image_layout(const odk_image *image,
+                                     odk_image_layout *out, odk_error *err);
+```
+
+Set `image_layout = 1` in `odk_kernel_config` (a field appended at the end of
+the struct, so zero-initialised configs keep the off behaviour) to enable it.
+The detector is pure integer arithmetic with a fixed iteration order: the
+pixels are area-averaged onto a working grid of at most 200×200 cells, each
+cell keeps the rounded BT.601 luma of its source rectangle, an integer Otsu
+threshold binarizes the grid (ink polarity is auto-corrected, so dark-on-light
+and light-on-dark documents both work), and projection profiles over the
+binarized grid yield the values above.
+
+With the channel on:
+
+- a `layout lines=<n> cols=<n> regular=<f> ink=<p>` token joins the evidence
+  anchor of `choice`, `score`, `noul`, `rank` and `compare`, after the basic
+  image signature;
+- `extract` appends the same token to its query, so chunks whose words match
+  the detected structure score slightly higher — a small lexical bias, not
+  image understanding;
+- the `_opts` evaluators fill seven appended `odk_result_meta` fields
+  (`image_layout_active`, `image_lines`, `image_columns`, `image_regular`,
+  `image_line_height`, `image_line_gap`, `image_ink_permille`). They are pure
+  accounting and never change a decision.
+
+Off (the default), every call — including calls that pass an image — is
+byte-identical to 2.0.0. The channel is bounded by the same 262144-pixel area
+ceiling as the fingerprint; larger or degenerate images yield zeroed layout
+fields. It reads structure, not content: it cannot read text in images.
 
 ## Languages
 

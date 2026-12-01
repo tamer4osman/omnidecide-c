@@ -454,6 +454,166 @@ static void test_image(void)
     CHECK(strcmp(buf, "image") == 0); /* invalid input degrades, never fails */
 }
 
+/* deterministic synthetic document pages for the layout channel */
+static unsigned char layout_page[400 * 300 * 3];
+static unsigned char layout_two[400 * 300 * 3];
+
+static void layout_bar(unsigned char *img, int y0, int y1, int x0, int x1,
+                       int v)
+{
+    int x;
+    int y;
+    for (y = y0; y < y1; y++) {
+        for (x = x0; x < x1; x++) {
+            size_t o = ((size_t)y * 400 + (size_t)x) * 3;
+            img[o] = img[o + 1] = img[o + 2] = (unsigned char)v;
+        }
+    }
+}
+
+static void test_image_layout(void)
+{
+    odk_image img;
+    odk_image_layout ly;
+    odk_error err;
+    odk_kernel *plain;
+    odk_kernel *layout_on;
+    odk_kernel_config cfg;
+    const char *options[2] = {"annual plan", "monthly plan"};
+    const char *context = "The board approved the annual plan.";
+    odk_result base_off, base_on, base_noimg;
+    odk_result_meta meta_off, meta_on, meta_noimg;
+    char *json_off = NULL;
+    char *json_on = NULL;
+    int i;
+
+    /* one ten-line document page and a two-column variant */
+    for (i = 0; i < 400 * 300 * 3; i++) {
+        layout_page[i] = 255;
+        layout_two[i] = 255;
+    }
+    for (i = 0; i < 10; i++) {
+        int y0 = 20 + i * 28;
+        layout_bar(layout_page, y0, y0 + 10, 30, 370 - (i % 3) * 20, 20);
+    }
+    for (i = 0; i < 10; i++) {
+        int y0 = 20 + i * 28;
+        layout_bar(layout_two, y0, y0 + 10, 20, 170, 20);
+        layout_bar(layout_two, y0, y0 + 10, 230, 380, 20);
+    }
+
+    /* direct API: the two page shapes */
+    img.width = 400;
+    img.height = 300;
+    img.rgb = layout_page;
+    CHECK(odk_describe_image_layout(&img, &ly, &err) == ODK_OK);
+    CHECK(ly.lines == 10);
+    CHECK(ly.columns == 1);
+    CHECK(ly.regular == 1);
+    CHECK(ly.line_height == 5); /* 10px bars on the 2x-scaled grid */
+    CHECK(ly.line_gap == 9);    /* 18px gaps on the 2x-scaled grid  */
+    CHECK(ly.ink_permille > 200 && ly.ink_permille < 400);
+    img.rgb = layout_two;
+    CHECK(odk_describe_image_layout(&img, &ly, &err) == ODK_OK);
+    CHECK(ly.lines == 10);
+    CHECK(ly.columns == 2);
+
+    /* degenerate inputs degrade to zeroed fields, never fail */
+    memset(&ly, 0xAA, sizeof(ly));
+    CHECK(odk_describe_image_layout(NULL, &ly, &err) == ODK_OK);
+    CHECK(ly.lines == 0 && ly.columns == 0 && ly.ink_permille == 0);
+    img.rgb = NULL;
+    CHECK(odk_describe_image_layout(&img, &ly, &err) == ODK_OK);
+    CHECK(ly.lines == 0 && ly.columns == 0);
+    CHECK(odk_describe_image_layout(&img, NULL, &err) == ODK_ERR_ARGUMENT);
+    {
+        static unsigned char one[3] = {128, 128, 128};
+        img.width = 1;
+        img.height = 1;
+        img.rgb = one;
+        CHECK(odk_describe_image_layout(&img, &ly, &err) == ODK_OK);
+        CHECK(ly.lines == 0 && ly.columns == 0 && ly.ink_permille == 0);
+    }
+
+    /* kernel channel: OFF by default - meta zeros and identical JSON */
+    img.width = 400;
+    img.height = 300;
+    img.rgb = layout_page;
+    memset(&meta_off, 0, sizeof(meta_off));
+    plain = odk_kernel_create();
+    CHECK(plain != NULL);
+    CHECK(odk_evaluate_choice_opts(plain, "Which plan?", options, 2, context,
+                                   &img, NULL, &base_off, &meta_off,
+                                   &err) == ODK_OK);
+    CHECK(meta_off.image_layout_active == 0);
+    CHECK(meta_off.image_lines == 0 && meta_off.image_columns == 0);
+    json_off = odk_result_to_json(&base_off);
+    CHECK(json_off != NULL);
+
+    /* ON: meta reports the detector, token joins the anchor */
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.image_layout = 1;
+    layout_on = odk_kernel_create_ex(&cfg);
+    CHECK(layout_on != NULL);
+    memset(&meta_on, 0, sizeof(meta_on));
+    CHECK(odk_evaluate_choice_opts(layout_on, "Which plan?", options, 2,
+                                   context, &img, NULL, &base_on, &meta_on,
+                                   &err) == ODK_OK);
+    CHECK(meta_on.image_layout_active == 1);
+    CHECK(meta_on.image_lines == 10 && meta_on.image_columns == 1);
+    CHECK(meta_on.image_regular == 1);
+    json_on = odk_result_to_json(&base_on);
+    CHECK(json_on != NULL);
+    CHECK(json_off != NULL && json_on != NULL &&
+          strcmp(json_off, json_on) != 0); /* the token changed the anchor */
+
+    /* ON without an image: the channel runs but reports zeros */
+    memset(&meta_noimg, 0, sizeof(meta_noimg));
+    CHECK(odk_evaluate_choice_opts(layout_on, "Which plan?", options, 2,
+                                   context, NULL, NULL, &base_noimg,
+                                   &meta_noimg, &err) == ODK_OK);
+    CHECK(meta_noimg.image_layout_active == 0);
+    CHECK(meta_noimg.image_lines == 0);
+
+    /* extract: the image channel now reports and biases (2.1.0) */
+    {
+        odk_result ex_on;
+        odk_result_meta ex_meta;
+        memset(&ex_meta, 0, sizeof(ex_meta));
+        CHECK(odk_evaluate_extract_opts(layout_on,
+                                        "which plan did the board approve?",
+                                        context, &img, 3, NULL, &ex_on,
+                                        &ex_meta, &err) == ODK_OK);
+        CHECK(ex_meta.image_layout_active == 1);
+        CHECK(ex_meta.image_lines == 10);
+        CHECK(ex_meta.emitted >= 1);
+        odk_result_release(&ex_on);
+    }
+
+    /* determinism: two ON calls agree bit for bit */
+    {
+        odk_result again;
+        char *json_again;
+        memset(&meta_on, 0, sizeof(meta_on));
+        CHECK(odk_evaluate_choice_opts(layout_on, "Which plan?", options, 2,
+                                       context, &img, NULL, &again, &meta_on,
+                                       &err) == ODK_OK);
+        json_again = odk_result_to_json(&again);
+        CHECK(json_again != NULL && json_on != NULL &&
+              strcmp(json_again, json_on) == 0);
+        free(json_again);
+        odk_result_release(&again);
+    }
+
+    free(json_off);
+    free(json_on);
+    odk_result_release(&base_off);
+    odk_result_release(&base_on);
+    odk_result_release(&base_noimg);
+    odk_kernel_free(plain);
+    odk_kernel_free(layout_on);
+}
+
 static void test_brain(void)
 {
     const char *question = "How do we clear the jam?";
@@ -1040,6 +1200,7 @@ int main(void)
     test_profiles_and_minifier();
     test_query_and_client();
     test_image();
+    test_image_layout();
     test_brain();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

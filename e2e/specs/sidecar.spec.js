@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Tamer Osman
 //
-// E2E tests for the OmniDecide v2.0.0 integration surface: the sidecar
+// E2E tests for the OmniDecide v2.1.0 integration surface: the sidecar
 // HTTP API (request fixture) and the browser harness page (Chromium).
 // The sidecar runs with the synthetic example fixtures registered via
 // the F7 --data path — no code changes anywhere.
@@ -30,10 +30,10 @@ test.describe('sidecar HTTP API', () => {
     expect(await res.json()).toEqual({ status: 'running' });
   });
 
-  test('ping reports the v2.0.0 build identity', async ({ request }) => {
+  test('ping reports the v2.1.0 build identity', async ({ request }) => {
     const body = await rpc(request, 'ping', {});
     expect(body.ok).toBe(true);
-    expect(body.result.kernel_version).toBe('2.0.0');
+    expect(body.result.kernel_version).toBe('2.1.0');
     expect(body.result.schema_fingerprint).toMatch(/^[0-9a-f]{16}$/);
   });
 
@@ -141,7 +141,7 @@ test.describe('sidecar HTTP API', () => {
     });
     expect(pin.ok).toBe(true);
     expect(pin.result.schema_fp).toMatch(/^[0-9a-f]{16}$/);
-    expect(pin.result.kernel_version).toBe('2.0.0');
+    expect(pin.result.kernel_version).toBe('2.1.0');
     expect(pin.result.timestamp).toBe(1234567890123);
     expect(pin.result.decision).toBe('restart the service');
     expect(pin.result.registrations.length).toBeGreaterThan(0);
@@ -175,14 +175,14 @@ test.describe('sidecar HTTP API', () => {
       observation_id: 'e2e-d1', kind: 'decision', t: 4000, scope: '',
       subject_ref: 'e2e-item-9', primitive: 'choice', scheme_id: '',
       payload_json: '{}', confidence: 0.85, tier: 'A',
-      brain_snapshot_id: '', outcome: '', kernel_version: '2.0.0',
+      brain_snapshot_id: '', outcome: '', kernel_version: '2.1.0',
       schema_fp: 'e2e', registrations: [],
     };
     const outcome = {
       observation_id: 'e2e-o1', kind: 'outcome', t: 4100, scope: '',
       subject_ref: 'e2e-d1', primitive: '', scheme_id: '',
       payload_json: '{}', confidence: 0, tier: '', brain_snapshot_id: '',
-      outcome: 'success', kernel_version: '2.0.0', schema_fp: 'e2e',
+      outcome: 'success', kernel_version: '2.1.0', schema_fp: 'e2e',
       registrations: [],
     };
     expect((await rpc(request, 'observation.ingest', { json: JSON.stringify(decision) })).result.ingested).toBe(true);
@@ -205,7 +205,7 @@ test.describe('browser harness (Chromium)', () => {
     await page.waitForFunction('window.__HARNESS_DONE === true', null,
                               { timeout: 15000 });
 
-    await expect(page.locator('#ping')).toContainText('2.0.0');
+    await expect(page.locator('#ping')).toContainText('2.1.0');
 
     const classify = await page.locator('#classify').innerText();
     expect(classify).toContain('hot');

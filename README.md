@@ -248,7 +248,13 @@ does not parse PDF, Word, Excel or HTML files.
 
 An optional **image channel** takes raw RGB pixels (not PNG or JPEG files) and
 adds a short brightness, colour and aspect-ratio fingerprint to the evidence.
-It is not image recognition and cannot read text in images.
+It is not image recognition and cannot read text in images. With the opt-in
+`image_layout` config (2.1.0), a deterministic layout analysis joins the
+evidence as well: text-line bands, column groups, line-spacing regularity and
+ink coverage of a document-style image (integer Otsu binarization plus
+projection profiles; `odk_describe_image_layout` exposes the same numbers).
+The layout token also feeds `extract`, which otherwise ignores images, and
+the detected values are reported in the `odk_result_meta` layout fields.
 
 ## Learning from outcomes (optional)
 
@@ -310,23 +316,25 @@ See [docs/MODEL.md](docs/MODEL.md) and the experimental extra features in
 
 ## Status and verification
 
-Current version: **2.0.0**, the platform release. Kernel decisions are
-unchanged from 1.0.0: the full v1 golden corpus still replays byte for byte.
+Current version: **2.1.0**. Kernel decisions are unchanged from 1.0.0:
+the full v1 golden corpus still replays byte for byte (the 2.1.0 layout
+channel is opt-in; see [CHANGELOG.md](CHANGELOG.md) for the itemized
+corpus changes).
 
 - Builds without warnings under `-Wall -Wextra -Werror -pedantic` with gcc
   (verified on the 2.0.0 tree with gcc 14); the 1.0.0 release was also
   verified with clang 18 and musl-gcc. macOS is covered by the CI workflow
   but has not been run yet. Windows and MSVC are not supported: the library
   uses POSIX `clock_gettime` and `strdup`.
-- `make test` runs the 373-check kernel smoke test (every primitive, all ten
+- `make test` runs the 411-check kernel smoke test (every primitive, all ten
   languages, bad input, truncation reporting, the explain API, model files,
-  the JSON contract, the image channel, the brain) and the 210-check spine
-  test suite.
-- `make golden-check` replays the 2,013-case v1 corpus and
+  the JSON contract, the image channel, the image layout channel, the brain)
+  and the 210-check spine test suite.
+- `make golden-check` replays the 2,042-case v1 corpus and
   `make spine-golden-check` the 35-case v2 spine corpus, both requiring
   byte-identical output; the v1 corpus passed on gcc and clang at -O0 to -O3
-  and on musl at 1.0.0, and replays byte-identically on the 2.0.0 tree.
-- `make hostile` runs 5,443 hostile-input checks and `make thread-probe`
+  and on musl at 1.0.0, and replays byte-identically on the 2.x trees.
+- `make hostile` runs 5,452 hostile-input checks and `make thread-probe`
   shares one kernel (with and without a loaded model) across 8 threads.
   `make stress` drives a 6,135-check stress suite: contract-boundary abuse,
   a seeded fuzz marathon with pairwise byte-identical transcripts across

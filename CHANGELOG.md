@@ -5,6 +5,57 @@
 
 This project follows [semantic versioning](README.md#versioning) from 1.0.0.
 
+## 2.1.0 - the image layout channel
+
+2.1.0 adds one opt-in feature: a deterministic **layout detector** for the
+image evidence channel (`image_layout` kernel config, off by default). The
+kernel's decisions, scores and JSON output for every input that does not
+enable it are byte-identical to 2.0.0.
+
+### Added
+
+- **`odk_describe_image_layout`** and the `odk_image_layout` struct: pure
+  integer layout analysis of a raw-RGB document image. The pixels are
+  area-averaged onto a working grid of at most 200x200 cells, binarized
+  with an integer Otsu threshold (ink polarity auto-corrected), and the
+  horizontal/vertical projections yield the text-line bands, the column
+  groups, line-spacing regularity, the median line height and gap, and the
+  ink coverage. Degenerate input degrades to zeroed fields and never
+  fails, matching the image channel's own contract.
+- **`image_layout` kernel config** (appended to `odk_kernel_config`, 0 =
+  off). With `1`, a `layout lines=<n> cols=<n> regular=<f> ink=<p>` token
+  joins the evidence anchor of the score primitives after the basic image
+  signature, and `extract` - which ignored images before - appends the
+  same token to its query, so structure words in a chunk score slightly
+  higher. Both are lexical, auditable biases; no model, no floating point.
+- **Seven appended `odk_result_meta` fields** (`image_layout_active`,
+  `image_lines`, `image_columns`, `image_regular`, `image_line_height`,
+  `image_line_gap`, `image_ink_permille`). Pure accounting: they never
+  change a decision, and the base (no-meta) evaluators are unaffected.
+- Tests: the smoke suite grows from 373 to 411 checks (detector values on
+  synthetic document pages, degenerate inputs, off-by-default identity,
+  extract reporting, determinism), the hostile suite from 5,443 to 5,452
+  checks, and the v1 golden corpus from 2,013 to 2,042 cases.
+
+### Changed output bytes (golden corpus discipline, docs/GOLDEN.md)
+
+- The v1 corpus was regenerated (`build/golden_tool gen golden`). Per the
+  docs/GOLDEN.md rule that EVERY `odk_result_meta` field is frozen, the 29
+  new layout cases (two synthetic document images `doclines`/`twocol` x
+  six primitives x two text modes with the channel on, plus gradient ON,
+  solid ON, two OFF guards and an ON-without-image case) were added.
+- No existing decision changed anywhere: all 2,013 pre-2.1.0 case
+  contents reproduce their stored decisions, confidences and distributions
+  bit-identically; the 269 kernel expectation lines differ only in the
+  seven appended, always-zero meta fields. The generator inserted the new
+  cases after the kernel block, so 97 existing case IDs were renumbered;
+  that shows up as input-line churn (+118/-89), but no pre-2.1.0 input
+  content changed.
+- The spine corpus (`golden/spine/expected.jsonl`) was regenerated with
+  `make spine-golden-update` for the `kernel_version` string alone
+  (2.0.0 -> 2.1.0); no spine record changed otherwise.
+- The e2e suite asserts the new build identity.
+
 ## 2.0.0 - the platform core
 
 OmniDecide 2.0.0 converts the project from a decision *library* into the

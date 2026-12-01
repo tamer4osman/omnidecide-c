@@ -89,6 +89,9 @@ typedef struct {
     const odk_rt_text *rt;   /* runtime-loaded pack */
     int morph_light;         /* light morphology in the matching
                                 channel (brain keys stay canonical)*/
+    int image_layout;        /* opt-in image layout channel: the
+                                layout token joins the anchor and
+                                extract's query; meta reports it   */
     int ctx_explicit;        /* user set context_max (profile defaults)*/
     int chunk_explicit;      /* user set chunk_source_max             */
     const odk_model *model;  /* scoring constants (never NULL)  */
@@ -98,7 +101,7 @@ static const kernel_text_cfg kCompatCfg = {
     ODK_TEXT_ASCII_COMPAT, ODK_STOPWORDS_EN, ODK_PROFILE_PLAIN,
     ODK_MAX_CONTEXT_CHARS, ODK_MAX_CONTEXT_CHARS * 2,
     ODK_MAX_CHUNKS, ODK_EXTRACT_SNIPPET_MAX_CHARS,
-    ODK_OVERLIMIT_PROFILE_DEFAULT, 0, 0, 0, 0, ODK_LANG_UND, NULL, 0, 0, 0,
+    ODK_OVERLIMIT_PROFILE_DEFAULT, 0, 0, 0, 0, ODK_LANG_UND, NULL, 0, 0, 0, 0,
     &odk_default_model
 };
 
@@ -106,7 +109,7 @@ static const kernel_text_cfg kUnicodeDefaults = {
     ODK_TEXT_UNICODE, ODK_STOPWORDS_EN, ODK_PROFILE_PLAIN,
     ODK_UNICODE_CTX_DEFAULT, ODK_UNICODE_CHUNK_SRC_DEFAULT,
     ODK_UNICODE_CHUNKS_DEFAULT, ODK_UNICODE_SNIPPET_DEFAULT,
-    ODK_OVERLIMIT_PROFILE_DEFAULT, 0, 0, 0, 0, ODK_LANG_UND, NULL, 0, 0, 0,
+    ODK_OVERLIMIT_PROFILE_DEFAULT, 0, 0, 0, 0, ODK_LANG_UND, NULL, 0, 0, 0, 0,
     &odk_default_model
 };
 
@@ -364,6 +367,9 @@ odk_kernel *odk_kernel_create_ex(const odk_kernel_config *cfg)
         /* Light morphology knob (0 = off = baseline token identity;
          * nonzero clamps to 1) */
         kernel->cfg.morph_light = cfg->morph_light ? 1 : 0;
+        /* Image layout knob (0 = off = every call byte-identical to
+         * 2.0.0; nonzero clamps to 1) */
+        kernel->cfg.image_layout = cfg->image_layout ? 1 : 0;
         /* hostile-config clamps */
         if (kernel->cfg.context_max > ODK_CTX_CEILING) {
             kernel->cfg.context_max = ODK_CTX_CEILING;
@@ -1175,7 +1181,7 @@ static int emit_chunk(const kernel_text_cfg *cfg, const char *context,
 
 static int build_anchor(const kernel_text_cfg *cfg, const char *instruction,
                         const char *context, const odk_image *image,
-                        char **out)
+                        const odk_image_layout *layout, char **out)
 {
     sb_t anchor;
     char signature[64];
@@ -1218,6 +1224,21 @@ static int build_anchor(const kernel_text_cfg *cfg, const char *instruction,
         }
         if (sb_puts(&anchor, signature) != 0) {
             goto oom;
+        }
+    }
+    /* opt-in layout token (2.1.0): joins the anchor AFTER the basic
+     * signature; only reached when the caller computed a layout
+     * (image_layout enabled and an image argument present) */
+    if (layout != NULL) {
+        char layout_text[64];
+        if (odk_vision_layout_token(layout, layout_text,
+                                    sizeof(layout_text)) == 0) {
+            if (anchor.len > 0 && sb_putc(&anchor, '\n') != 0) {
+                goto oom;
+            }
+            if (sb_puts(&anchor, layout_text) != 0) {
+                goto oom;
+            }
         }
     }
     {
@@ -2037,7 +2058,7 @@ static int evidence_build(const kernel_text_cfg *cfg,
                           const odk_image *image,
                           const char *const *options, size_t option_count,
                           int need_anchor, str_list_t *chunks, char **anchor,
-                          odk_result_meta *meta)
+                          odk_result_meta *meta, odk_image_layout *layout_out)
 {
     odk_over_limit_strategy strategy = effective_strategy(cfg);
     size_t budget = effective_work_budget(cfg);
@@ -2049,20 +2070,41 @@ static int evidence_build(const kernel_text_cfg *cfg,
     char *prefix = NULL;
     const char *eff_context = context;
     int rc = -1;
+    odk_image_layout ly;
+    int have_layout = 0;
 
+    memset(&ly, 0, sizeof(ly));
     str_list_init(chunks);
     if (anchor != NULL) {
         *anchor = NULL;
+    }
+    /* the opt-in layout channel: computed once, before any early
+     * return, so meta reporting is path-independent */
+    if (cfg->image_layout && image != NULL) {
+        if (odk_describe_image_layout(image, &ly, NULL) == ODK_OK) {
+            have_layout = 1;
+        }
     }
     if (meta != NULL) {
         meta->work_budget = budget;
         meta->work_used = 0;
         meta->work_exceeded = 0;
+        meta->image_layout_active = have_layout;
+        meta->image_lines = ly.lines;
+        meta->image_columns = ly.columns;
+        meta->image_regular = ly.regular;
+        meta->image_line_height = ly.line_height;
+        meta->image_line_gap = ly.line_gap;
+        meta->image_ink_permille = ly.ink_permille;
+    }
+    if (layout_out != NULL) {
+        *layout_out = ly;
     }
     if (context == NULL || context[0] == '\0') {
-        return need_anchor ? build_anchor(cfg, anchor_instruction, context,
-                                          image, anchor)
-                           : 0;
+        return need_anchor
+                   ? build_anchor(cfg, anchor_instruction, context, image,
+                                  have_layout ? &ly : NULL, anchor)
+                   : 0;
     }
     {
         size_t len = strlen(context);
@@ -2084,7 +2126,7 @@ static int evidence_build(const kernel_text_cfg *cfg,
         }
         if (need_anchor &&
             build_anchor(cfg, anchor_instruction, context, image,
-                         anchor) != 0) {
+                         have_layout ? &ly : NULL, anchor) != 0) {
             str_list_free(chunks);
             return -1;
         }
@@ -2120,8 +2162,8 @@ static int evidence_build(const kernel_text_cfg *cfg,
         }
         view = select_view;
         if (need_anchor &&
-            build_anchor(cfg, anchor_instruction, view, image, anchor) !=
-                0) {
+            build_anchor(cfg, anchor_instruction, view, image,
+                         have_layout ? &ly : NULL, anchor) != 0) {
             goto done;
         }
         if (meta != NULL) {
@@ -2141,7 +2183,7 @@ static int evidence_build(const kernel_text_cfg *cfg,
             }
             if (need_anchor &&
                 build_anchor(cfg, anchor_instruction, view, image,
-                             anchor) != 0) {
+                             have_layout ? &ly : NULL, anchor) != 0) {
                 goto done;
             }
         } else {
@@ -2151,7 +2193,7 @@ static int evidence_build(const kernel_text_cfg *cfg,
             }
             if (need_anchor &&
                 build_anchor(cfg, anchor_instruction, context, image,
-                             anchor) != 0) {
+                             have_layout ? &ly : NULL, anchor) != 0) {
                 goto done;
             }
         }
@@ -2161,7 +2203,7 @@ static int evidence_build(const kernel_text_cfg *cfg,
         }
         if (need_anchor &&
             build_anchor(cfg, anchor_instruction, eff_context, image,
-                         anchor) != 0) {
+                         have_layout ? &ly : NULL, anchor) != 0) {
             goto done;
         }
     }
@@ -2476,7 +2518,7 @@ static int score_options_l(const kernel_text_cfg *cfg,
     analysis_cache_init(&cache);
     if (evidence_build(cfg, instruction, instruction, context, image,
                        options, option_count, 1, &chunks, &anchor,
-                       meta) != 0) {
+                       meta, NULL) != 0) {
         analysis_cache_free(&cache);
         return -1;
     }
@@ -2611,7 +2653,7 @@ odk_status odk_explain_choice(odk_kernel *kernel, const char *instruction,
     eff = kernel_effective_cfg(kernel, context);
     if (evidence_build(&eff, instruction, instruction, context, image,
                        options, option_count, 1, &chunks, &anchor,
-                       NULL) != 0) {
+                       NULL, NULL) != 0) {
         kernel_set_error(err, "out of memory");
         return ODK_ERR_MEMORY;
     }
@@ -2757,7 +2799,7 @@ odk_status odk_explain_score(odk_kernel *kernel, const char *instruction,
     eff = kernel_effective_cfg(kernel, context);
     if (evidence_build(&eff, instruction, instruction, context, image,
                        level_labels, level_count, 1, &chunks, &anchor,
-                       NULL) != 0) {
+                       NULL, NULL) != 0) {
         failed = 1;
         goto done;
     }
@@ -2899,7 +2941,7 @@ odk_status odk_explain_noul(odk_kernel *kernel, const char *statement,
     str_list_init(&chunks);
     eff = kernel_effective_cfg(kernel, context);
     if (evidence_build(&eff, "", statement, context, image, NULL, 0, 1,
-                       &chunks, &anchor, NULL) != 0) {
+                       &chunks, &anchor, NULL, NULL) != 0) {
         str_list_free(&chunks);
         free(anchor);
         kernel_set_error(err, "out of memory");
@@ -3219,7 +3261,7 @@ static odk_status score_call_impl(odk_kernel *kernel,
     fill_language_meta(meta, &eff, context);
     if (evidence_build(&eff, instruction, instruction, context, image,
                        level_labels, level_count, 1, &chunks, &anchor,
-                       meta) != 0) {
+                       meta, NULL) != 0) {
         rc = -1;
         goto done;
     }
@@ -3351,7 +3393,7 @@ static odk_status noul_call_impl(odk_kernel *kernel, const char *statement,
     eff = kernel_effective_cfg_call(kernel, context, call);
     fill_language_meta(meta, &eff, context);
     if (evidence_build(&eff, "", statement, context, image, NULL, 0, 1,
-                       &chunks, &anchor, meta) != 0) {
+                       &chunks, &anchor, meta, NULL) != 0) {
         str_list_free(&chunks);
         free(anchor);
         kernel_set_error(err, "out of memory");
@@ -3832,9 +3874,9 @@ static odk_status extract_call_impl(odk_kernel *kernel,
     int truncated = 0;
     size_t i;
     int rc;
+    odk_image_layout ly;
+    char *query = NULL; /* instruction + layout token when active */
 
-    (void)image; /* the image channel only feeds the anchor of score-based
-                    primitives; extract similarity is text-only */
     result_init(out);
     if (instruction == NULL || instruction[0] == '\0') {
         kernel_set_error(err,
@@ -3865,17 +3907,40 @@ static odk_status extract_call_impl(odk_kernel *kernel,
             return ODK_ERR_INFERENCE;
         }
     }
-    /* extract has no anchor channel: the evidence view is chunks-only */
+    /* extract has no anchor channel: the evidence view is chunks-only.
+     * The opt-in layout channel (2.1.0) still reports through meta and
+     * biases the per-chunk similarity: the layout token is appended to
+     * the query, so chunks whose words match the detected structure
+     * (lines, cols, regular, ink) score slightly higher. */
     str_list_init(&chunks);
     if (evidence_build(&eff, NULL, instruction, context, image, NULL, 0, 0,
-                       &chunks, NULL, meta) != 0) {
+                       &chunks, NULL, meta, &ly) != 0) {
         kernel_set_error(err, "out of memory");
         return ODK_ERR_MEMORY;
+    }
+    if (ly.lines != 0 || ly.columns != 0 || ly.ink_permille != 0) {
+        char layout_text[64];
+        if (odk_vision_layout_token(&ly, layout_text,
+                                    sizeof(layout_text)) == 0) {
+            sb_t qb;
+            /* the layout bias is additive evidence: on allocation
+             * failure the call degrades to the plain query instead of
+             * failing, matching the image channel's own contract */
+            if (sb_init(&qb) == 0 &&
+                sb_puts(&qb, instruction) == 0 &&
+                sb_putc(&qb, '\n') == 0 &&
+                sb_puts(&qb, layout_text) == 0) {
+                query = sb_detach(&qb);
+            } else {
+                sb_free(&qb);
+            }
+        }
     }
     analysis_cache_init(&acache);
     if (chunks.count == 0) {
         analysis_cache_free(&acache);
         str_list_free(&chunks);
+        free(query);
         rc = result_set_primitive(out, "extract");
         if (rc == 0) {
             out->kind = ODK_VALUE_LIST;
@@ -3929,8 +3994,8 @@ static odk_status extract_call_impl(odk_kernel *kernel,
     }
     for (i = 0; i < chunks.count; i++) {
         double value;
-        if (kernel_similarity(&acache, &eff, instruction, chunks.items[i],
-                              &value) != 0) {
+        if (kernel_similarity(&acache, &eff, query != NULL ? query : instruction,
+                              chunks.items[i], &value) != 0) {
             goto oom;
         }
         scored[i].score = value;
@@ -4052,6 +4117,7 @@ static odk_status extract_call_impl(odk_kernel *kernel,
     free(scored);
     free(owned_snippets);
     free(selected_scores);
+    free(query);
     analysis_cache_free(&acache);
     str_list_free(&chunks);
     if (rc != 0) {
@@ -4073,6 +4139,7 @@ oom:
     free(scored);
     free(owned_snippets);
     free(selected_scores);
+    free(query);
     analysis_cache_free(&acache);
     str_list_free(&chunks);
     odk_result_release(out);

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Tamer Osman
 #
-# OmniDecide C v2.0.0 - builds libomnidecide.a from the v2 module tree:
+# OmniDecide C v2.1.0 - builds libomnidecide.a from the v2 module tree:
 #
 #   odk-core/   the deterministic kernel, six primitives, text machinery
 #   odk-brain/  the empirical odk_brain store (opt-in, never in the kernel)

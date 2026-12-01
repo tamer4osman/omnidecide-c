@@ -723,7 +723,7 @@ static void test_pin_replay(void)
                         1000, &pin, &err) == ODK_SPINE_OK);
     CHECK(strncmp(pin.pin_id, "pin-", 4) == 0);
     CHECK(strcmp(pin.schema_fp, ODK_SPINE_SCHEMA_FINGERPRINT) == 0);
-    CHECK(strcmp(pin.kernel_version, "2.0.0") == 0);
+    CHECK(strcmp(pin.kernel_version, "2.1.0") == 0);
     CHECK(strlen(pin.context_hash) == 16);
     CHECK(strcmp(pin.replay_class, "exact") == 0);
     CHECK(pin.timestamp == 1000);

@@ -57,6 +57,15 @@ static void expect_status(odk_status st, const char *what)
     g_checks++;
 }
 
+static void check(int cond, const char *what)
+{
+    g_checks++;
+    if (!cond) {
+        g_failures_hint++;
+        fprintf(stderr, "FAIL %s\n", what);
+    }
+}
+
 static void run_all_prims(odk_kernel *k, const char *instr, char **opts,
                           size_t nopts, const char *stmt, const char *ctx,
                           const char *rubric[], size_t nrub)
@@ -356,6 +365,41 @@ int main(void)
             im.rgb = NULL;
             expect_status(odk_describe_image(&im, buf, 0, &err),
                           "describe_image no buf");
+        }
+        {
+            /* layout channel (2.1.0): degenerate inputs never fail */
+            odk_image_layout ly;
+            odk_image im;
+            unsigned char rgb[3] = {128, 128, 128};
+
+            memset(&ly, 0xAB, sizeof(ly));
+            expect_status(odk_describe_image_layout(NULL, &ly, &err),
+                          "describe_image_layout null image");
+            check(ly.lines == 0 && ly.columns == 0 && ly.ink_permille == 0,
+                  "layout null image zeroes");
+            im.width = 0;
+            im.height = 0;
+            im.rgb = NULL;
+            expect_status(odk_describe_image_layout(&im, &ly, &err),
+                          "describe_image_layout invalid dims");
+            im.width = 1;
+            im.height = 1;
+            im.rgb = rgb;
+            expect_status(odk_describe_image_layout(&im, &ly, &err),
+                          "describe_image_layout 1x1");
+            check(ly.lines == 0 && ly.columns == 0, "layout 1x1 zero layout");
+            im.rgb = NULL;
+            expect_status(odk_describe_image_layout(&im, &ly, &err),
+                          "describe_image_layout null pixels");
+            expect_status(odk_describe_image_layout(&im, NULL, &err),
+                          "describe_image_layout null out");
+            /* oversized area (bound is 262144) must degrade, not run */
+            im.width = 700;
+            im.height = 700; /* 490000 > bound; rgb is tiny - must NOT read */
+            im.rgb = rgb;
+            expect_status(odk_describe_image_layout(&im, &ly, &err),
+                          "describe_image_layout oversized");
+            check(ly.lines == 0 && ly.columns == 0, "layout oversized zeroes");
         }
     }
 

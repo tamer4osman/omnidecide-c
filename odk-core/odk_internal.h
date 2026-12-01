@@ -213,6 +213,13 @@ double odk_clamp01(double x);
 /* UTF-8 code-point count (used where characters are counted). */
 size_t odk_utf8_codepoints(const char *s, size_t len);
 
+/* Image evidence channel (odk_vision.c).  odk_describe_image is public;
+ * the layout token renders an odk_image_layout struct as the anchor
+ * fragment "layout lines=<n> cols=<n> regular=<f> ink=<p>" (0 on a
+ * buffer that is too small, deterministic otherwise). */
+int odk_vision_layout_token(const odk_image_layout *ly, char *buf,
+                            size_t cap);
+
 /* ------------------------------------------------------------------ */
 /* Internal scoring hooks shared with the learning module (odk_learn.c)*/
 /* ------------------------------------------------------------------ */
