@@ -287,13 +287,31 @@ kept: `ODK_OVERLIMIT_HEAD` (the start; the legacy behavior),
 typedef struct { int width, height; const unsigned char *rgb; } odk_image;
 ```
 
-`rgb` is `width * height * 3` bytes, row-major RGB. The image is area-averaged
-onto a 24×24 grid and described as short text (`image <brightness> <colour>
-<aspect> <W>x<H>`), which is added to the evidence. `odk_describe_image` exposes
-the description directly; a NULL or invalid image degrades to the bare marker
-`"image"` and never fails. The image feeds `choice`, `score`, `noul`, `rank` and `compare`;
-`extract` ignores it unless the layout channel below is on. Decode PNG/JPEG
-yourself first.
+`rgb` is `width * height * 3` bytes, row-major RGB. Decode PNG/JPEG
+yourself first and pass the raw RGB pixels to the kernel functions that accept
+`const odk_image *image`.
+
+### `odk_describe_image` - the image fingerprint
+
+```c
+odk_status odk_describe_image(const odk_image *image, char *buf, size_t cap,
+                              odk_error *err);
+```
+
+Returns a 24×24 area-averaged fingerprint describing brightness, colour and
+aspect. Images exceeding the 262144-pixel ceiling (512×512) fall back to the
+bare marker `"image"`; degenerate inputs (NULL, NULL pixels, zero dimensions)
+degrade the call as well. The call never fails; the buffer needs at least 64 bytes.
+
+The fingerprint is pure integer arithmetic: pixels are area-averaged onto a
+fixed 24×24 grid, each cell keeps the rounded BT.601 luma, and thresholds
+85/170 split luma into dark/light (neutral spread threshold 24 for colour).
+Aspect comes from the full-resolution dimensions.
+
+The signature string (`"image <brightness> <colour> <aspect> <W>x<H>"`) is
+added to the evidence channel and feeds `choice`, `score`, `noul`, `rank` and
+`compare`. `extract` ignores the image channel; enable the layout channel to
+let its `extract` queries match on structure.
 
 ### The layout channel (2.1.0, opt-in)
 
