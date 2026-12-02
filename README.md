@@ -3,10 +3,17 @@
 
 # OmniDecide C
 
+![version 2.1.0](https://img.shields.io/badge/version-2.1.0-blue)
+![license Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green)
+![C11, zero dependencies](https://img.shields.io/badge/C11-zero%20dependencies-orange)
+![14,298 automated checks](https://img.shields.io/badge/automated%20checks-14%2C298-purple)
+![no model, no network](https://img.shields.io/badge/no%20model-no%20network-red)
+
 A small, dependency-free **C11 library that makes deterministic, explainable
-decisions from text**: pick the best-supported option, score against a
-rubric, check whether a statement is supported, rank, compare, or pull out
-the evidence behind an answer.
+decisions from text** (and, on request, from the structure of a document
+image): pick the best-supported option, score against a rubric, check whether
+a statement is supported, rank, compare, or pull out the evidence behind an
+answer.
 
 - **Deterministic.** The same input gives the same output, bit for bit, on a
   given platform: no randomness, no locale or environment dependence, no
@@ -15,14 +22,43 @@ the evidence behind an answer.
 - **Explainable.** Every decision comes with a full probability distribution
   over the options and a confidence value.
 - **Offline and small.** Needs only libc and libm. The static library is about
-  0.5 MB.
+  0.8 MB.
 - **Multilingual.** English, Chinese, Hindi, Spanish, Arabic, French, Bengali,
   Portuguese, Indonesian and Urdu, plus a generic mode for any Unicode text.
-- **Vision & image channel.** Deterministic 24×24 image fingerprinting (`odk_describe_image`) and document layout analysis (`odk_describe_image_layout`) from raw RGB pixel buffers.
+- **Structure-aware on request.** An opt-in image channel adds a brightness,
+  colour and aspect-ratio fingerprint and, since 2.1.0, a deterministic
+  layout analysis of document-style images: text-line bands, column groups,
+  line-spacing regularity, ink coverage. Integer-only, no OCR, off by
+  default.
 - **Optionally adaptive.** An opt-in "experience brain" learns from outcomes
   you feed back to it. Without it, the kernel is stateless.
 
 License: [Apache-2.0](LICENSE).
+
+## Project in numbers
+
+| Metric | Value |
+|---|---|
+| Library source | **36,345 lines** of C: `odk-core` 22,466 · `odk-spine` 8,356 · `odk-brain` 3,213 · public headers 2,310 (`wc -l` on this tree) |
+| Tests and tooling | 9,104 lines more: tests 6,888 · tools 1,162 · examples 1,054 |
+| Public API | 49 kernel calls returning `odk_status` + 31 spine functions, in two public headers |
+| Primitives · profiles · languages | 6 · 12 · 12 (10 language packs + generic `und` + `auto`) |
+| Static library | **0.8 MB** (803,328 B); only libc + libm; no model weights, no network |
+| Automated checks | **14,298** across seven suites — see the pie below |
+| Hygiene | zero warnings at `-Wall -Wextra -Werror -pedantic`; ASan / UBSan / LSan / TSan clean; a 6,135-check stress suite with an RSS watch |
+| Speed | ~15,000 `choice` calls/s at 200 B context · 0.28 ms Tier A classification at 2 KB · ~1 ms layout analysis per image |
+
+```mermaid
+pie showData
+    title Automated checks by suite (14,298 total)
+    "stress" : 6135
+    "hostile" : 5452
+    "golden v1" : 2042
+    "smoke" : 411
+    "spine tests" : 210
+    "spine golden" : 35
+    "e2e" : 13
+```
 
 ## v2.0.0: from decision library to decision platform
 
@@ -59,6 +95,115 @@ itemized), [golden/spine/README.md](golden/spine/README.md) (corpus
 discipline). Run the proof: `./build/synthetic_example`, then
 `make v2-gates`.
 
+**The pin → replay round-trip**, byte-equal replay being the whole point:
+
+```mermaid
+sequenceDiagram
+    participant App as your app
+    participant S as sidecar
+    participant K as kernel
+    App->>S: evaluate (worldState: variables, scope, t)
+    S->>K: run the primitive
+    K-->>S: result + distribution
+    S-->>App: response (JSONL or HTTP)
+    App->>S: pin this decision
+    Note over S: append-only pin, schema fingerprint recorded
+    App->>S: replay the pin later
+    Note over S: compare class: exact / semantic / foreign
+    S-->>App: replay verdict
+```
+
+## v2.1.0: the image layout channel
+
+Version 2.1.0 adds one opt-in feature: a **deterministic layout detector**
+for the image evidence channel. With the channel off, every output is
+byte-identical to 2.0.0; with it on, the kernel sees not just what a page
+looks like (the 2.0.0 brightness/colour/aspect fingerprint) but how it is
+organized — still pure integer arithmetic, no OCR, no model, no floating
+point.
+
+`odk_describe_image_layout` area-averages the pixels onto a working grid of
+at most 200×200 cells, binarizes with an integer Otsu threshold (ink polarity
+auto-corrected, so light-on-dark scans work too), and reads the projection
+profiles:
+
+| Field | Meaning |
+|---|---|
+| `lines` | text-line bands |
+| `columns` | column groups after gutter merging (0 = no ink) |
+| `regular` | 1 when there are ≥ 3 lines and every inter-line gap is within 20% of the median gap |
+| `line_height`, `line_gap` | median band height and gap, in grid rows |
+| `ink_permille` | ink coverage 0..1000 |
+
+The detector's pipeline, end to end:
+
+```mermaid
+flowchart TD
+    PX["raw RGB pixels<br/>area up to 262,144 px"] --> G{"area within bound?"}
+    G -->|no| Z["zeroed fields, ODK_OK<br/>degrade, never fail"]
+    G -->|yes| A["area-average to a 200x200 max grid"]
+    A --> B["integer Otsu binarize<br/>ink polarity auto-corrected"]
+    B --> C["row + column projection profiles"]
+    C --> F["lines · columns · regular<br/>line_height · line_gap · ink_permille"]
+    F --> T["layout token joins the anchor<br/>+ 7 meta fields on the result"]
+```
+
+Enable it with `image_layout = 1` in `odk_kernel_config`. A
+`layout lines=… cols=… regular=… ink=…` token then joins the evidence anchor,
+`extract` — which otherwise ignores images — picks up the same token, and
+seven appended `odk_result_meta` fields report the numbers (pure accounting
+that never changes a decision). See
+[docs/API.md, "The image channel"](docs/API.md#the-image-channel) and
+[CHANGELOG.md](CHANGELOG.md).
+
+**Mind the input bound.** Both image channels accept at most 262,144 pixels
+of area (512×512). Anything larger — a full-resolution scan, typically —
+degrades silently (bare `image` marker, zeroed layout fields, still
+`ODK_OK`), so downsample before you pass pixels.
+
+**What it is not:** it cannot read text in images and does not understand
+content; the caller decodes PNG, JPEG and PDF files itself. It answers "how
+is this page organized", not "what does it say".
+
+**Measured on real scanned pages.** In our validation on 13 pages of real
+scanned PDFs (100 DPI renders), a two-column book page reads `columns = 2`
+correctly, a plain page reads 12 lines, a near-blank page measures 10‰ ink,
+and the tilt signature is unambiguous: the same page upright, skewed and
+rotated collapses the band count 27 → 9 → 3 while ink stays ~225‰ — a usable
+automatic rescan/de-skew signal that needs no OCR. Two known blind spots,
+both inherited from the horizontal-band model: dense typesetting merges into
+one tall band (`lines = 1`), and vertical scripts such as Japanese tategaki
+do the same. When `lines` looks degenerate, route on `columns` and
+`ink_permille` instead. `regular` is strict: real scans jitter by about a
+grid cell, so all 13 real pages reported 0 while clean synthetic pages report
+1 — treat it as a like-for-like batch comparator, not an absolute quality
+score. The full table as the detector reports it:
+
+<p align="center">
+  <img src="docs/assets/layout-pages.png" alt="Terminal table of the layout detector run over 13 real scanned pages: the two-column book page multipage-5 reads columns 2 with one tall band; francais-1 reads 12 lines; near-blank multipage-2 measures 10 permille ink; the upright, skewed and rotated variants of the same page collapse from 27 to 9 to 3 lines while ink stays around 225 permille; the dense kampo page merges into one band 137 rows tall; regular is 0 on all real pages" width="820">
+</p>
+
+### Example: routing scanned pages with the layout numbers
+
+The six fields are enough to build a deterministic intake gate for a scan
+fleet. The thresholds are yours to tune; the measurements on the arrows below
+come from the 13-page validation above, and every decision leaves a
+replayable receipt:
+
+```mermaid
+flowchart TD
+    S["scanned page<br/>downsampled to 512x512 max"] --> D["odk_describe_image_layout"]
+    D --> I{"ink below 20 permille?"}
+    I -->|yes, measured 10| BLANK["blank page -> QC bin"]
+    I -->|no| E{"bands collapsed?<br/>lines = 1 with a tall band"}
+    E -->|yes| TILT["tilt or vertical script<br/>rescan / special path"]
+    E -->|no| C{"columns = 2?"}
+    C -->|yes| TWO["column-aware OCR"]
+    C -->|no| DOC["document OCR path<br/>+ replayable evidence receipt"]
+```
+
+The gate costs about a millisecond per page and never calls OCR.
+
 ## Read this first: what it is, and what it is not
 
 OmniDecide is an **evidence-matching engine, not a language model**. It scores
@@ -66,12 +211,6 @@ how well each option is supported by the context you give it, using lexical
 signals (word overlap, character trigrams, context chunks). It does not
 understand meaning. That makes it fast, auditable and reproducible, and it also
 means it can be fooled by wording.
-
-Its image support is the same kind of thing: **deterministic pixel analysis,
-not a vision model**. The library measures what is literally in the buffer
-(brightness, colour, aspect ratio, line bands, columns, ink coverage) with
-fixed integer arithmetic. It does not recognize objects, and it cannot read
-text in images.
 
 It works well when options and statements reuse the words of the context. In
 our own tests it went wrong in these situations:
@@ -95,6 +234,63 @@ Use it as a fast, deterministic, explainable first pass, as a fallback when no
 model is available, or as an auditable component beside other systems. Do not
 use it as the only judge where a wrong answer is costly, and test it on your own
 data first.
+
+## How it compares with the decision-model field
+
+A growing family of products answers the same kind of question OmniDecide does —
+typed decision questions (`choice`, `score`, `noul`) over structured state —
+with small, decision-tuned transformer models. The
+[jev.aitools.fyi/alternatives](https://jev.aitools.fyi/alternatives) hub tracks
+thirteen of them (last verified 2026-11-09): hosted APIs such as **Jev**
+(TypeSafe AI's "System One" decision API: send structured state and typed
+questions, get discrete answers with probabilities and confidence), the OpenAI
+Decisions API beta, Perplexity's hosted pplx-decider and Cloudflare's clef on
+Workers AI, and open-weight checkpoints such as Laya, Kev, Mapika decider,
+Liquid d1 and Von (roughly 0.3B to 35B parameters).
+
+OmniDecide is not in that family. It has no neural network and no trained
+parameters — the nine scoring constants are hand-set and the evidence matching
+is integer arithmetic — so what follows is a **category comparison, not a
+leaderboard**.
+
+| | OmniDecide 2.1.0 | Hosted decision APIs (Jev, OpenAI Decisions API, clef) | Open-weight decision models (Laya, Kev, Von, …) |
+|---|---|---|---|
+| Engine | lexical evidence matching, hand-set scoring, integer math | transformer forward pass on the vendor's GPUs | transformer checkpoints, 0.3B to 35B parameters |
+| To deploy | link a 0.8 MB static library (libc + libm) | an HTTPS endpoint, keys and billing | a serving stack and gigabyte-scale checkpoints |
+| Network | never; air-gappable by construction | required, on every call | one weight download, then local |
+| Same input, same output | guaranteed: the 2,042-case golden corpus must replay byte-identically, and decisions pin and replay (`exact` / `semantic` / `foreign`) | not a contract; the OpenAI endpoint is explicitly beta, "treat pricing, model names and SLAs as vendor beta terms" | not a contract; the migration guides themselves warn that calibration, option limits and thresholds change between checkpoints |
+| Explaining an answer | the explain API returns every intermediate number, per option | result, probabilities and confidence; internals opaque | internals opaque; interpretation tooling varies |
+| Wording robustness | the documented weak spot: distractors and paraphrase can fool it (see the table above) | the core strength of a trained model | the core strength of a trained model |
+| Public benchmarks | none: we are not on the Decision Index (its harness scores neural deciders on public benchmark slices; we have not run OmniDecide through it and do not claim a score) | Decision Index 0.3.1 snapshot: pplx-decider 62.75, clef 53.08 | same harness: listed checkpoints score from 6.24 to 62.75 |
+| Marginal cost | microseconds of CPU (about 15,000 `choice` calls/s at a 200 B context) | $0.02 to $0.24 per million input tokens (vendor price lists) | GPU time |
+| License | Apache-2.0 code; no model weights exist to license | vendor terms | mostly Apache 2.0 weights, with exceptions (Vev weights are CC BY-NC 4.0, Liquid d1 is LFM-licensed) |
+
+Two overlaps are worth knowing. The vocabulary is real: the field describes
+itself as answering Choice, Score and Noul questions, which is exactly the
+question shape of OmniDecide's `choice`, `score` and `noul` primitives — and
+OmniDecide additionally ships `rank`, `compare` and `extract`. The wire is not:
+OmniDecide is compatible with none of those endpoints — its sidecar speaks its
+own JSONL contract over stdio or HTTP, not a System One-style API.
+
+When to pick which, honestly:
+
+- **Pick OmniDecide** when determinism and replay are requirements, not
+  nice-to-haves: auditable pipelines, regulated intake, air-gapped or embedded
+  deployment, or a high-volume gate where a decision must cost CPU
+  microseconds, not tokens.
+- **Pick a decision model** when wording varies and paraphrase matters —
+  OmniDecide's documented blind spot is exactly what training fixes.
+- **Pick both.** The field's own recommended pattern — a cheap high-volume
+  pre-filter with a heavier model for escalation — is a slot OmniDecide fits
+  naturally: it gates and routes in microseconds, pins a replayable receipt
+  for every decision, and hands the hard cases to a hosted or self-hosted
+  model.
+
+All competitor facts above come from
+[jev.aitools.fyi/alternatives](https://jev.aitools.fyi/alternatives) and
+[jev.aitools.fyi](https://jev.aitools.fyi/) (last verified 2026-11-09). That
+hub is an editorial directory, not a benchmark, and this field moves fast:
+re-check it before you commit to any row of the table.
 
 ## Quick start
 
@@ -142,6 +338,30 @@ make examples
 ./build/learning       # the experience brain flips a decision after outcomes
 ```
 
+Real output of `./build/quickstart`: the decision, the JSON contract with the
+full distribution, the `noul` verdict and one client-pipeline response
+(metadata, extracted markdown, decisions):
+
+<p align="center">
+  <img src="docs/assets/quickstart.png" alt="Terminal running ./build/quickstart: choice returns restart the service at confidence 0.63; the JSON contract shows the full distribution over the three options; noul reports supported at 0.92; the client pipeline returns a metadata block with library_version 2.1.0, extracted markdown and a decisions map" width="820">
+</p>
+
+### See it run: the browser harness
+
+The e2e suite drives the sidecar's HTTP surface from Chromium and renders the
+verdicts on a harness page (a test fixture, not a product UI). Everything
+below is the sidecar's real output at 2.1.0: the build-identity ping, a Tier A
+classification, a byte-equality determinism check, the pin → replay verdict,
+and the calibration report.
+
+<p align="center">
+  <img src="docs/assets/harness.png" alt="The sidecar browser harness: ping reports kernel_version 2.1.0 and a schema fingerprint; classification returns label hot, tier A, confidence 0.9; determinism PASS with decision restart the service at confidence 0.6312; pin to replay verdict exact; calibration report empty and schema-valid" width="820">
+</p>
+
+Reproduce it: `make e2e` (after `npm ci && npx playwright install chromium`),
+or run `./build/odk_sidecar --http 18320 --data examples/synthetic/data` and
+`node e2e/server.js 18321`, then open the page in a browser.
+
 ## The six decision primitives
 
 | Primitive | Question it answers | Result |
@@ -155,6 +375,59 @@ make examples
 
 Each returns a confidence and a probability distribution. See
 [docs/API.md](docs/API.md) for signatures and result shapes.
+
+**How a decision is made** — from context bytes to a distribution, in one
+deterministic pass:
+
+```mermaid
+flowchart TD
+    IN["context text (UTF-8)<br/>+ optional raw-RGB image"] --> MODE{"text mode"}
+    MODE -->|ASCII, the default| ASC["ASCII tokens: a-z, 0-9"]
+    MODE -->|Unicode| UNI["normalization + segmentation<br/>language packs or generic UND"]
+    ASC --> ANCHOR["evidence anchor: context chunks + question<br/>+ image signature + layout token (opt-in)"]
+    UNI --> ANCHOR
+    ANCHOR --> SIM["three similarity channels:<br/>context score · question score · fusion"]
+    SIM --> DIST["probability distribution over the options"]
+    DIST --> OUT["result JSON: winner · confidence · distribution<br/>+ meta accounting · explain API"]
+```
+
+## Architecture
+
+Dependencies point one way: your application calls the public headers, the
+spine builds on the kernel, and the sidecar wraps it all over stdio or HTTP.
+The kernel, brain and spine contain zero application-domain vocabulary —
+`tools/check_seam.sh` greps the sources against a configurable
+prohibited-words list, so domain concepts can only enter as versioned
+registered data.
+
+```mermaid
+flowchart TD
+    APP["Your application"] --> CORE
+    subgraph CORE["odk-core — the deterministic kernel"]
+        direction TB
+        P["six primitives: choice · score · noul · rank · compare · extract"]
+        T["text machinery: ASCII / Unicode modes · 12 input profiles · 10 language packs"]
+        V["vision: image fingerprint + layout channel (opt-in)"]
+    end
+    CORE --> BRAIN["odk-brain — opt-in experience brain<br/>outcomes · word links · snapshots"]
+    CORE --> SPINE
+    subgraph SPINE["odk-spine — the platform seam"]
+        direction TB
+        C["classify (Tier A / Tier B) · decompose · calibrate<br/>decision pins + replay · versioned registries"]
+    end
+    SPINE --> SIDE["tools: sidecar — JSONL over stdio or HTTP<br/>model_pack · bench"]
+    SPINE --> DATA["versioned data packs<br/>schemes · templates · vocabularies · corpora"]
+    SIDE --> E2E["e2e: Playwright + Chromium harness"]
+```
+
+Where the 36,345 lines of library source live (measured with `wc -l`):
+
+| Layer | Directory | Lines | What it does |
+|---|---|---|---|
+| deterministic kernel | `odk-core/` | 22,466 | the six primitives, text modes, languages, vision |
+| platform seam | `odk-spine/` | 8,356 | classify, decompose, calibrate, pin/replay, registries |
+| experience brain | `odk-brain/` | 3,213 | opt-in outcomes, word links, snapshots |
+| public headers | `include/` | 2,310 | `omnidecide.h` (kernel) and `odk_spine.h` (platform) |
 
 ## Performance
 
@@ -178,9 +451,19 @@ differ, and run-to-run spread here was 2% to 20%.
 | brain `record_outcome` | 1.0 µs | ~1,000,000 |
 | `odk_kernel_create` + free | ~30 ns | |
 
+Cost growth with context size for `choice`, visualized:
+
+```mermaid
+xychart-beta
+    title "choice primitive: time per call by context size"
+    x-axis ["200 B", "2 KB", "20 KB", "100 KB (Unicode)"]
+    y-axis "milliseconds per call" 0 --> 25
+    bar [0.067, 0.54, 4.8, 24]
+```
+
 Cost grows roughly linearly with context length (about 4 MB of context per
 second per core), and the Unicode and ASCII modes cost about the same. There is
-no model to load: the library is a 0.5 MB static archive and a kernel is ready
+no model to load: the library is a 0.8 MB static archive and a kernel is ready
 in nanoseconds. One kernel can be shared by threads without data races (see
 Threads below), so you can spread work across cores; this machine has a single
 vCPU, so multi-core scaling was not measured. The default ASCII limits (20 KB
@@ -194,6 +477,16 @@ pin + replay round-trip is ≈ 0.7 ms. Regressions beyond 10 % against this
 baseline require written justification (see
 [docs/SPINE-API.md](docs/SPINE-API.md#benchmarks)).
 
+The 2.1.0 layout detector costs about 0.9 to 1.2 ms per call for any image at
+or below the 262,144-pixel area bound — the cost follows the working grid
+(up to 200×200 cells) more than the source size — while images above the
+bound hit the guard in under a microsecond and yield zeroed fields. Enabling
+the channel added about 0.95 ms to a score call with a 2 KB context and a
+512×512 image (0.44 ms → 1.39 ms). Measured like the table above (median of
+three runs, one thread), but on the 2.1.0 build machine (gcc 14.2, one
+shared vCPU of an Intel Xeon @ 3.2 GHz), so treat these as indicative too:
+the table itself was measured on a 2.1 GHz machine.
+
 ## Install and integrate
 
 **Make** (Linux, macOS, BSD; a POSIX.1-2008 environment is required):
@@ -201,7 +494,7 @@ baseline require written justification (see
 ```sh
 make                  # build/libomnidecide.a
 make test             # build and run the kernel and spine tests
-sudo make install     # /usr/local/lib/libomnidecide.a and all four public headers
+sudo make install     # /usr/local/lib/libomnidecide.a and both public headers
 cc -std=c11 myapp.c -lomnidecide -lm -o myapp
 ```
 
@@ -245,7 +538,7 @@ the generic mode is small, and for five of the ten languages it is inconsistent
 across test corpora. See [docs/LANGUAGES.md](docs/LANGUAGES.md) and
 [docs/TEXT-MODES.md](docs/TEXT-MODES.md).
 
-## Input formats and vision
+## Input formats
 
 The library reads **text in memory (UTF-8)**; it never opens your input files.
 Your application extracts the text, then picks an input profile that controls
@@ -253,9 +546,18 @@ how it is chunked: plain, markdown, chat, log, JSON, JSON Lines, CSV, TSV, sourc
 code, HTML text (tags already stripped), extracted PDF text, or auto-detect. It
 does not parse PDF, Word, Excel or HTML files.
 
-An optional **vision and image channel** accepts raw RGB pixel buffers (`const odk_image *image`, not PNG/JPEG files). It is deterministic, dependency-free vision analysis (not semantic AI image recognition or OCR text reading):
-- **Image fingerprinting (`odk_describe_image`)**: area-averages raw pixels onto a 24×24 grid to generate a coarse luma/chroma/aspect description string (`image <brightness> <colour> <aspect> <W>x<H>`). Inputs over 262144 pixels (512×512) or degenerate buffers safely degrade to the bare marker `"image"`.
-- **Document layout analysis (`odk_describe_image_layout`)**: opt-in `image_layout` (2.1.0) adds deterministic layout analysis to evidence (text-line bands, column groups, line-spacing regularity, and Otsu ink coverage). Enables `extract` matching on layout structure and populates `odk_result_meta` layout fields.
+An optional **image channel** takes raw RGB pixels (not PNG or JPEG files) and
+adds a short brightness, colour and aspect-ratio fingerprint to the evidence.
+It is not image recognition and cannot read text in images. With the opt-in
+`image_layout` config (2.1.0), a deterministic layout analysis joins the
+evidence as well: text-line bands, column groups, line-spacing regularity and
+ink coverage of a document-style image (integer Otsu binarization plus
+projection profiles; `odk_describe_image_layout` exposes the same numbers).
+The layout token also feeds `extract`, which otherwise ignores images, and
+the detected values are reported in the `odk_result_meta` layout fields.
+Both image channels accept at most 262,144 pixels of area (512×512); larger
+images degrade silently (bare `image` marker, zeroed layout fields), so
+downsample full-resolution scans before passing pixels.
 
 ## Learning from outcomes (optional)
 
@@ -285,6 +587,13 @@ The explain API returns, for each option, every number behind the decision
 score and the final probability). The values are captured from the real scoring
 path, so they equal the internal numbers exactly. See
 [docs/EXPLAIN.md](docs/EXPLAIN.md) and `examples/explain.c`.
+
+Real output of `./build/explain` — the per-option channel table and the
+distribution it feeds:
+
+<p align="center">
+  <img src="docs/assets/explain.png" alt="Terminal running ./build/explain: the decision JSON with distribution, then a table of tf-cosine, jaccard, trigram, whole, best-chunk, directional and fused scores for the three options, then the resulting probabilities 0.6232, 0.1856 and 0.1911" width="820">
+</p>
 
 ## Scoring models (experimental)
 
@@ -323,7 +632,7 @@ channel is opt-in; see [CHANGELOG.md](CHANGELOG.md) for the itemized
 corpus changes).
 
 - Builds without warnings under `-Wall -Wextra -Werror -pedantic` with gcc
-  (verified on the 2.1.0 tree with gcc 16); the 1.0.0 release was also
+  (verified on the 2.1.0 tree with gcc 14); the 1.0.0 release was also
   verified with clang 18 and musl-gcc. macOS is covered by the CI workflow
   but has not been run yet. Windows and MSVC are not supported: the library
   uses POSIX `clock_gettime` and `strdup`.
