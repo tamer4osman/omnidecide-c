@@ -18,6 +18,7 @@ the evidence behind an answer.
   0.5 MB.
 - **Multilingual.** English, Chinese, Hindi, Spanish, Arabic, French, Bengali,
   Portuguese, Indonesian and Urdu, plus a generic mode for any Unicode text.
+- **Vision & image channel.** Deterministic 24×24 image fingerprinting (`odk_describe_image`) and document layout analysis (`odk_describe_image_layout`) from raw RGB pixel buffers.
 - **Optionally adaptive.** An opt-in "experience brain" learns from outcomes
   you feed back to it. Without it, the kernel is stateless.
 
@@ -65,6 +66,12 @@ how well each option is supported by the context you give it, using lexical
 signals (word overlap, character trigrams, context chunks). It does not
 understand meaning. That makes it fast, auditable and reproducible, and it also
 means it can be fooled by wording.
+
+Its image support is the same kind of thing: **deterministic pixel analysis,
+not a vision model**. The library measures what is literally in the buffer
+(brightness, colour, aspect ratio, line bands, columns, ink coverage) with
+fixed integer arithmetic. It does not recognize objects, and it cannot read
+text in images.
 
 It works well when options and statements reuse the words of the context. In
 our own tests it went wrong in these situations:
@@ -238,7 +245,7 @@ the generic mode is small, and for five of the ten languages it is inconsistent
 across test corpora. See [docs/LANGUAGES.md](docs/LANGUAGES.md) and
 [docs/TEXT-MODES.md](docs/TEXT-MODES.md).
 
-## Input formats
+## Input formats and vision
 
 The library reads **text in memory (UTF-8)**; it never opens your input files.
 Your application extracts the text, then picks an input profile that controls
@@ -246,15 +253,9 @@ how it is chunked: plain, markdown, chat, log, JSON, JSON Lines, CSV, TSV, sourc
 code, HTML text (tags already stripped), extracted PDF text, or auto-detect. It
 does not parse PDF, Word, Excel or HTML files.
 
-An optional **image channel** takes raw RGB pixels (not PNG or JPEG files) and
-adds a short brightness, colour and aspect-ratio fingerprint to the evidence.
-It is not image recognition and cannot read text in images. With the opt-in
-`image_layout` config (2.1.0), a deterministic layout analysis joins the
-evidence as well: text-line bands, column groups, line-spacing regularity and
-ink coverage of a document-style image (integer Otsu binarization plus
-projection profiles; `odk_describe_image_layout` exposes the same numbers).
-The layout token also feeds `extract`, which otherwise ignores images, and
-the detected values are reported in the `odk_result_meta` layout fields.
+An optional **vision and image channel** accepts raw RGB pixel buffers (`const odk_image *image`, not PNG/JPEG files). It is deterministic, dependency-free vision analysis (not semantic AI image recognition or OCR text reading):
+- **Image fingerprinting (`odk_describe_image`)**: area-averages raw pixels onto a 24×24 grid to generate a coarse luma/chroma/aspect description string (`image <brightness> <colour> <aspect> <W>x<H>`). Inputs over 262144 pixels (512×512) or degenerate buffers safely degrade to the bare marker `"image"`.
+- **Document layout analysis (`odk_describe_image_layout`)**: opt-in `image_layout` (2.1.0) adds deterministic layout analysis to evidence (text-line bands, column groups, line-spacing regularity, and Otsu ink coverage). Enables `extract` matching on layout structure and populates `odk_result_meta` layout fields.
 
 ## Learning from outcomes (optional)
 
