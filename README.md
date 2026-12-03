@@ -451,15 +451,11 @@ differ, and run-to-run spread here was 2% to 20%.
 | brain `record_outcome` | 1.0 µs | ~1,000,000 |
 | `odk_kernel_create` + free | ~30 ns | |
 
-Cost growth with context size for `choice`, visualized:
+Cost growth with context size for `choice`:
 
-```mermaid
-xychart-beta
-    title "choice primitive: time per call by context size"
-    x-axis ["200 B", "2 KB", "20 KB", "100 KB (Unicode)"]
-    y-axis "milliseconds per call" 0 --> 25
-    bar [0.067, 0.54, 4.8, 24]
-```
+| context size | 200 B | 2 KB | 20 KB | 100 KB (Unicode) |
+|---|---|---|---|---|
+| milliseconds per call | 0.067 | 0.54 | 4.8 | 24 |
 
 Cost grows roughly linearly with context length (about 4 MB of context per
 second per core), and the Unicode and ASCII modes cost about the same. There is
